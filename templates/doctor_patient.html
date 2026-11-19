@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge %}
+{% block title %}{{ patient.full_name }}{% endblock %}
+{% block content %}
+<div class="wrap">
+  <div class="page-head"><p class="small" style="margin:0"><a href="/doctor/patients">Back to my patients</a></p>
+    <h1>{{ patient.full_name }}</h1>
+    <p>Born {{ patient.date_of_birth.strftime("%d.%m.%Y") }}{% if patient.phone %} &middot; {{ patient.phone | phone }}{% endif %}</p></div>
+
+  <h2>Your visit notes</h2>
+  {% for a in notes %}
+  <div class="panel">
+    <h3>{{ a.start_at | clinic_date }} <span class="muted small">{{ a.reason or "" }}</span></h3>
+    <dl class="hours">
+      <dt>Diagnosis</dt><dd>{{ a.note.diagnosis }}</dd>
+      <dt>Notes</dt><dd>{{ a.note.notes or "-" }}</dd>
+      <dt>Follow-up</dt><dd>{{ a.note.follow_up or "-" }}</dd>
+    </dl>
+  </div>
+  {% else %}<p class="muted">You have not written a note for this patient yet.</p>{% endfor %}
+  <p class="small muted">Only notes you wrote are shown. Notes by other doctors stay private to them and to the patient.</p>
+
+  {% macro table(rows, empty) %}
+  <div class="table-wrap">
+    {% if rows %}
+    <table><tr><th>When</th><th>Reason</th><th>Status</th></tr>
+      {% for a in rows %}<tr><td style="white-space:nowrap">{{ a.start_at | clinic_dt }}</td><td>{{ a.reason or "" }}</td><td>{{ badge(a.status) }}</td></tr>{% endfor %}
+    </table>
+    {% else %}<p style="padding:14px 16px;margin:0" class="muted">{{ empty }}</p>{% endif %}
+  </div>
+  {% endmacro %}
+  <h2 style="margin-top:36px">Upcoming with you</h2>{{ table(upcoming, "No upcoming appointments.") }}
+  <h2 style="margin-top:36px">History with you</h2>{{ table(history, "No past appointments.") }}
+  <div style="height:60px"></div>
+</div>
+{% endblock %}

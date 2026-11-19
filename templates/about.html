@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}About the clinic{% endblock %}
+{% block content %}
+<div class="wrap">
+  <div class="page-head"><h1>About the clinic</h1><p>An independent clinic with a small team, where you see the same doctors from visit to visit.</p></div>
+  <div class="split" style="margin-bottom:48px">
+    <img src="/static/img/reception.jpg" alt="The clinic reception area" loading="lazy">
+    <div>
+      <h2>Our approach</h2>
+      <p>We are a family clinic with a handful of doctors and a small front-desk team. Because we are small, we can keep appointments unhurried and keep your history in one place.</p>
+      <p>Our appointment system shows real availability. The schedule you see online is the same one reception works from, so a time that is shown as free is free.</p>
+    </div>
+  </div>
+  <div class="cols" style="margin-bottom:48px">
+    <div><h3>What we offer</h3><ul class="plain"><li>General practice and family medicine</li><li>Dental examinations and treatment</li><li>Physiotherapy</li><li>Pediatric care, up to 16 years</li><li>Vaccinations and preventive check-ups</li></ul></div>
+    <div><h3>How a visit works</h3><ul class="plain"><li>You book online or by phone</li><li>Reception checks you in when you arrive</li><li>Your doctor sees you and records the visit</li><li>You can read your visit summary in your account</li></ul></div>
+    <div><h3>Your privacy</h3><ul class="plain"><li>Visit notes can be read only by you and the doctor who wrote them</li><li>Reception and administration see that a visit happened, not what was discussed</li><li>Every change to an appointment is recorded</li></ul></div>
+  </div>
+  <h2>Cancellations and missed visits</h2>
+  <p>If you cannot come, please cancel online at least 24 hours before so another patient can use the time. After three missed appointments in 90 days, online booking is paused and you can still book by phone.</p>
+  <p style="margin-bottom:60px"><a class="btn" href="/login?next=/book">Book an appointment</a> <a class="btn secondary" href="/doctors">Meet the team</a></p>
+</div>
+{% endblock %}

@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, move_button %}
+{% block title %}My appointments{% endblock %}
+{% block content %}
+<div class="wrap">
+  <div class="page-head"><h1>My appointments</h1><p>Upcoming visits can be moved or cancelled until 24 hours before they start. Visit notes appear here after a completed visit.</p>
+    <a class="btn" href="/book">Book a new appointment</a></div>
+  <div id="msg" class="msg {{ 'ok' if request.query_params.get('booked') else '' }}" role="alert" {{ '' if request.query_params.get('booked') else 'hidden' }}>{{ 'Your appointment is booked.' if request.query_params.get('booked') }}</div>
+
+  {% macro table(rows, empty) %}
+  <div class="table-wrap">
+    {% if rows %}
+    <table><tr><th>When</th><th>Doctor</th><th>Reason</th><th>Status</th><th></th></tr>
+      {% for a in rows %}
+      <tr><td>{{ a.start_at | clinic_dt }}</td><td>{{ a.doctor.full_name }}<br><span class="muted small">{{ a.doctor.specialty }}</span></td>
+        <td>{{ a.reason or '' }}</td><td>{{ badge(a.status) }}</td>
+        <td class="actions">
+          {% if a.status == 'booked' %}{{ move_button(a) }}
+            <button class="btn danger small" data-post="/api/appointments/{{ a.id }}/cancel" data-confirm="Cancel this appointment?">Cancel</button>{% endif %}
+          {% if a.note %}<button class="btn secondary small" data-note="{{ a.id }}" data-doctor="{{ a.doctor.full_name }}" data-date="{{ a.start_at | clinic_date }}">Visit note</button>{% endif %}
+        </td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<p style="padding:14px 16px;margin:0" class="muted">{{ empty }}</p>{% endif %}
+  </div>
+  {% endmacro %}
+
+  <h2>Upcoming</h2>{{ table(upcoming, "You have no upcoming appointments.") }}
+  <h2 style="margin-top:36px">History</h2>{{ table(history, "No past appointments yet.") }}
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+wirePostButtons("#msg");
+document.querySelectorAll("[data-move]").forEach((b) => (b.onclick = () => openReschedule(
+  { id: b.dataset.move, doctor_id: b.dataset.doctorId, doctor: b.dataset.doctor, patient: b.dataset.patient, start_at: b.dataset.start },
+  () => location.reload())));
+document.querySelectorAll("[data-note]").forEach((b) => (b.onclick = async () => {
+  try {
+    const n = await api(`/api/appointments/${b.dataset.note}/note`);
+    const d = document.createElement("dialog");
+    d.innerHTML = `<h3>Visit note, ${esc(b.dataset.date)}</h3><p class="muted">${esc(b.dataset.doctor)}</p>
+      <h3>Diagnosis</h3><p>${esc(n.diagnosis)}</p><h3>Notes</h3><p>${esc(n.notes || "None")}</p><h3>Follow-up advice</h3><p>${esc(n.follow_up || "None")}</p>
+      <button class="btn secondary">Close</button>`;
+    document.body.appendChild(d); d.showModal(); d.querySelector("button").onclick = () => { d.close(); d.remove(); };
+  } catch (e) { show("#msg", errText(e)); }
+}));
+</script>
+{% endblock %}

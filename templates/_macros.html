@@ -1,0 +1,5 @@
+{% macro badge(status) %}<span class="badge {{ status }}">{{ status | status_label }}</span>{% endmacro %}
+
+{# data-* attributes the reschedule dialog reads (see openReschedule in app.js) #}
+{% macro move_button(a) %}<button class="btn secondary small" data-move="{{ a.id }}" data-doctor-id="{{ a.doctor_id }}"
+  data-doctor="{{ a.doctor.full_name }}" data-patient="{{ a.patient.full_name }}" data-start="{{ a.start_at.isoformat() }}">Move</button>{% endmacro %}

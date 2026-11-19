@@ -1,0 +1,15 @@
+Photographs are from Unsplash (https://unsplash.com) and are used under the Unsplash License.
+Unsplash photo IDs (images.unsplash.com/photo-ID):
+
+hero.jpg         1631217868264-e5b90bb7e133
+reception.jpg    1519494026892-80bbd2d6fd0d
+dental.jpg       1629909613654-28e377c37b09
+consult.jpg      1581056771107-24ca5f033842
+care.jpg         1576765608535-5f04d1e3f289
+dr-smith.jpg     1559839734-2b71ea197ec2
+dr-reed.jpg      1612349317150-e413f6a5b16d
+dr-lee.jpg       1537368910025-700350fe46c7
+dr-costa.jpg     1594824476967-48c8b964273f
+dr-okoye.jpg     1622253692010-333f2da6031d
+
+The people shown are stock-photo models. The doctors' names and biographies in the demo data are fictional.

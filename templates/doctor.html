@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge %}
+{% block title %}My agenda{% endblock %}
+{% block content %}
+<div class="wrap">
+  <div class="page-head"><h1>My agenda</h1><p>Your own appointments, today and upcoming. When reception has checked a patient in, open the visit to record the note.</p></div>
+  <div id="msg" class="msg" role="alert" hidden></div>
+  <div class="table-wrap">
+    {% if rows %}
+    <table><tr><th>When</th><th>Patient</th><th>Reason</th><th>Status</th><th></th></tr>
+      {% for a in rows %}
+      <tr><td style="white-space:nowrap">{{ a.start_at | clinic_dt }}</td><td><a href="/doctor/patient/{{ a.patient_id }}">{{ a.patient.full_name }}</a></td><td>{{ a.reason or '' }}</td><td>{{ badge(a.status) }}</td>
+        <td class="actions">
+          {% if a.status == 'checked_in' %}<button class="btn small" data-open="{{ a.id }}" data-patient="{{ a.patient.full_name }}" data-when="{{ a.start_at | clinic_dt }}">Open visit</button>{% endif %}
+          {% if a.status == 'completed' %}<button class="btn secondary small" data-note="{{ a.id }}">View my note</button>{% endif %}
+          {% if a.status == 'booked' %}<span class="muted small">Waiting for check-in</span>{% endif %}
+        </td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<p style="padding:14px 16px;margin:0" class="muted">No upcoming appointments.</p>{% endif %}
+  </div>
+
+  <div class="panel" id="visit" hidden style="margin-top:32px">
+    <h3 id="v-title"></h3>
+    <div id="v-history"></div>
+    <form id="v-form">
+      <div class="field"><label for="dx">Diagnosis</label><input id="dx" required minlength="2"></div>
+      <div class="field"><label for="notes">Notes</label><textarea id="notes"></textarea></div>
+      <div class="field"><label for="fu">Follow-up advice</label><textarea id="fu"></textarea></div>
+      <div class="actions"><button class="btn" type="submit">Save note and complete visit</button><button class="btn secondary" type="button" id="v-close">Close</button></div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+let current = null;
+document.querySelectorAll("[data-note]").forEach((b) => (b.onclick = async () => {
+  try {
+    const n = await api(`/api/appointments/${b.dataset.note}/note`);
+    alert(`Diagnosis: ${n.diagnosis}\n\nNotes: ${n.notes || "-"}\n\nFollow-up: ${n.follow_up || "-"}`);
+  } catch (e) { show("#msg", errText(e)); }
+}));
+document.querySelectorAll("[data-open]").forEach((b) => (b.onclick = async () => {
+  current = b.dataset.open; $("#visit").hidden = false; $("#v-form").reset();
+  $("#v-title").textContent = `Visit: ${b.dataset.patient}, ${b.dataset.when}`;
+  const past = await api(`/api/appointments/${current}/history`);
+  $("#v-history").innerHTML = past.length ? `<p><strong>Earlier visits with you</strong></p><ul class="plain">` + past.map((p) =>
+    `<li>${esc(fmtDate(p.start_at))}: <strong>${esc(p.diagnosis)}</strong>. ${esc(p.notes || "")} ${p.follow_up ? "Follow-up: " + esc(p.follow_up) : ""}</li>`).join("") + `</ul>`
+    : `<p class="muted">No earlier visits with you on record.</p>`;
+  $("#visit").scrollIntoView({ behavior: "smooth" });
+}));
+$("#v-close").onclick = () => ($("#visit").hidden = true);
+$("#v-form").onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await api(`/api/appointments/${current}/complete`, { method: "POST", body: { diagnosis: $("#dx").value.trim(), notes: $("#notes").value.trim() || null, follow_up: $("#fu").value.trim() || null } });
+    location.reload();
+  } catch (err) { show("#msg", errText(err)); }
+};
+</script>
+{% endblock %}

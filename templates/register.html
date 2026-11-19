@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Create account{% endblock %}
+{% block content %}
+<div class="wrap"><div class="auth">
+  <img src="/static/img/care.jpg" alt="A nurse caring for a patient">
+  <div class="form">
+    <h1>Create a patient account</h1>
+    <p class="muted">With an account you can book, move and cancel appointments and read your visit history.</p>
+    {% if error %}<div class="msg err" role="alert">{{ error }}</div>{% endif %}
+    <form method="post" action="/register">
+      <div class="field"><label for="full_name">Full name</label><input id="full_name" name="full_name" value="{{ full_name or '' }}" autocomplete="name" required minlength="2"></div>
+      <div class="row">
+        <div class="field"><label for="date_of_birth">Date of birth</label><input id="date_of_birth" name="date_of_birth" type="date" value="{{ date_of_birth or '' }}" required></div>
+        <div class="field"><label for="phone">Phone</label><input id="phone" name="phone" type="tel" value="{{ phone or '' }}" autocomplete="tel" placeholder="+380 50 111 22 33" required></div>
+      </div>
+      <div class="field"><label for="email">Email</label><input id="email" name="email" type="email" value="{{ email or '' }}" autocomplete="username" required></div>
+      <div class="field"><label for="password">Password (at least 8 characters)</label><input id="password" name="password" type="password" autocomplete="new-password" required minlength="8"></div>
+      <div class="actions"><button class="btn" type="submit">Create account</button><a href="/login">I already have an account</a></div>
+    </form>
+  </div>
+</div></div>
+{% endblock %}

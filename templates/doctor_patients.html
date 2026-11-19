@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}My patients{% endblock %}
+{% block content %}
+<div class="wrap">
+  <div class="page-head"><h1>My patients</h1>
+    <p>Patients who have, or had, an appointment with you. You see only your own patients and only the notes you wrote.</p>
+    <form method="get" action="/doctor/patients" class="actions">
+      <input name="q" value="{{ q }}" placeholder="Search by name" style="max-width:320px">
+      <button class="btn secondary" type="submit">Search</button>
+      {% if q %}<a href="/doctor/patients">Show all</a>{% endif %}
+    </form></div>
+  <div class="table-wrap">
+    {% if rows %}
+    <table><tr><th>Patient</th><th>Born</th><th>Phone</th><th>Appointments with you</th><th>Latest appointment</th><th></th></tr>
+      {% for patient, visits, latest in rows %}
+      <tr><td>{{ patient.full_name }}</td><td>{{ patient.date_of_birth.strftime("%d.%m.%Y") }}</td><td style="white-space:nowrap">{{ patient.phone | phone }}</td>
+        <td>{{ visits }}</td><td>{{ latest | clinic_dt }}</td>
+        <td><a class="btn secondary small" href="/doctor/patient/{{ patient.id }}">Open</a></td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<p style="padding:14px 16px;margin:0" class="muted">{{ "No patient of yours matches this name." if q else "You have no patients yet." }}</p>{% endif %}
+  </div>
+  <p class="small muted" style="margin:12px 0 60px">Shows up to 50 patients. Type part of a name to narrow the list.</p>
+</div>
+{% endblock %}

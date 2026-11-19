@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Home{% endblock %}
+{% block content %}
+  <div class="wrap hero">
+    <div>
+      <h1>Care for the whole family, close to home</h1>
+      <p class="lead">General practice, dental care, physiotherapy and children's health in one clinic. See your doctor's real free times and book online, at any hour.</p>
+      <div class="actions"><a class="btn" href="/login?next=/book">Book an appointment</a><a class="btn secondary" href="/doctors">Meet our doctors</a></div>
+      <p class="small muted" style="margin-top:18px">Prefer to talk to someone? Call reception on weekdays from 08:30 to 18:00.</p>
+    </div>
+    <img src="/static/img/hero.jpg" alt="A doctor talking with a patient during a consultation" width="1600" height="900">
+  </div>
+
+  <section class="block soft"><div class="wrap">
+    <h2>What we treat</h2>
+    <p class="muted">Most visits are with a general practitioner, who can refer you to a specialist if you need one.</p>
+    <div class="cols">
+      <div class="card"><img src="/static/img/consult.jpg" alt="A doctor speaking with a patient in a consulting room" loading="lazy">
+        <div class="body"><h3>General practice</h3><p>Check-ups, infections, chronic conditions, medical certificates and referrals.</p></div></div>
+      <div class="card"><img src="/static/img/dental.jpg" alt="A dental treatment room" loading="lazy">
+        <div class="body"><h3>Dental care</h3><p>Examinations, fillings, hygiene and treatment planning for adults and teenagers.</p></div></div>
+      <div class="card"><img src="/static/img/care.jpg" alt="A nurse vaccinating an older patient" loading="lazy">
+        <div class="body"><h3>Prevention and vaccination</h3><p>Seasonal and travel vaccinations, health screening and advice on staying well.</p></div></div>
+    </div>
+    <p style="margin-top:22px">We also offer <strong>physiotherapy</strong> for back and joint pain and sports injuries, and <strong>pediatric care</strong> for children up to 16.</p>
+  </div></section>
+
+  <section class="block"><div class="wrap">
+    <h2>How booking works</h2>
+    <ol class="steps">
+      <li><h3>Choose a doctor</h3><p>Search by specialty and see who is available.</p></li>
+      <li><h3>Pick a free time</h3><p>You only see times that are really open. Nobody else can take the same slot.</p></li>
+      <li><h3>Manage your visit</h3><p>Cancel or move your appointment online up to 24 hours before. Your visit history stays in your account.</p></li>
+    </ol>
+  </div></section>
+
+  <section class="block soft"><div class="wrap">
+    <h2>Our doctors</h2>
+    <div class="cols">
+      {% for d in team %}
+      <div class="card doctor">{% if d.photo %}<img src="{{ d.photo }}" alt="Portrait of {{ d.full_name }}" loading="lazy">{% else %}<div class="no-photo">No photo yet</div>{% endif %}
+        <div class="body"><h3>{{ d.full_name }}</h3><p class="muted">{{ d.specialty }}</p></div></div>
+      {% endfor %}
+    </div>
+    <p style="margin-top:22px"><a href="/doctors">See the whole team</a></p>
+  </div></section>
+
+  <section class="block"><div class="wrap split">
+    <img src="/static/img/reception.jpg" alt="The clinic reception desk" loading="lazy">
+    <div>
+      <h2>Visit us</h2>
+      <p>{{ clinic.address }}<br>Phone {{ clinic.phone }}</p>
+      <dl class="hours">{% for day, hours in clinic.hours %}<dt>{{ day }}</dt><dd>{{ hours }}</dd>{% endfor %}</dl>
+      <p style="margin-top:18px"><a class="btn secondary" href="/contact">Contact details</a></p>
+    </div>
+  </div></section>
+{% endblock %}

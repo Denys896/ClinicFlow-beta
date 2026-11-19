@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Staff and doctors{% endblock %}
+{% block content %}
+<div class="wrap">
+  <div class="page-head"><h1>Staff and doctors</h1><p>Create doctor and receptionist accounts, deactivate accounts, and edit doctor profiles.</p></div>
+  <div id="msg" class="msg" role="alert" hidden></div>
+
+  <h2>Accounts</h2>
+  <div class="table-wrap"><table><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th></th></tr>
+    {% for u in users %}
+    <tr><td>{{ u.full_name }}</td><td>{{ u.email }}</td><td style="text-transform:capitalize">{{ u.role }}</td>
+      <td>{% if u.is_active %}Active{% else %}<span class="badge cancelled">Deactivated</span>{% endif %}</td>
+      <td>{% if u.id != request.state.user.id %}<button class="btn {{ 'danger' if u.is_active else 'secondary' }} small" data-user="{{ u.id }}" data-active="{{ 'false' if u.is_active else 'true' }}">{{ 'Deactivate' if u.is_active else 'Reactivate' }}</button>{% endif %}</td></tr>
+    {% endfor %}
+  </table></div>
+
+  <div class="panel" style="margin-top:32px"><h3>Add a staff account</h3>
+    <form id="f"><div class="row">
+      <div class="field"><label for="role">Role</label><select id="role"><option value="doctor">Doctor</option><option value="receptionist">Receptionist</option></select></div>
+      <div class="field"><label for="name">Full name</label><input id="name" required minlength="2"></div>
+      <div class="field"><label for="email">Email</label><input id="email" type="email" required></div>
+      <div class="field"><label for="pw">Temporary password (8+ characters)</label><input id="pw" type="password" required minlength="8"></div></div>
+      <div id="docfields" class="row">
+        <div class="field"><label for="spec">Specialty</label><input id="spec" value="General practice"></div>
+        <div class="field"><label for="slot">Appointment length</label><select id="slot"><option>15</option><option>20</option><option selected>30</option><option>60</option></select></div></div>
+      <button class="btn" type="submit">Create account</button></form></div>
+
+  <h2 style="margin-top:36px">Doctor profiles</h2>
+  {% for d in doctors %}
+  <form class="panel" data-doctor="{{ d.id }}"><h3>{{ d.full_name }}</h3><div class="row">
+    <div class="field"><label>Specialty</label><input name="specialty" value="{{ d.specialty }}" required></div>
+    <div class="field"><label>Appointment length</label><select name="slot_minutes">{% for m in (15, 20, 30, 60) %}<option {{ 'selected' if m == d.slot_minutes }}>{{ m }}</option>{% endfor %}</select></div></div>
+    <div class="field"><label>Biography shown on the website</label><textarea name="bio">{{ d.bio or '' }}</textarea></div>
+    <button class="btn secondary small" type="submit">Save profile</button></form>
+  {% endfor %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.querySelectorAll("[data-user]").forEach((b) => (b.onclick = async () => {
+  try { await api(`/api/admin/users/${b.dataset.user}`, { method: "PATCH", body: { is_active: b.dataset.active === "true" } }); location.reload(); }
+  catch (e) { show("#msg", errText(e)); }
+}));
+const toggle = () => ($("#docfields").hidden = $("#role").value !== "doctor");
+$("#role").onchange = toggle; toggle();
+$("#f").onsubmit = async (e) => {
+  e.preventDefault();
+  const body = { email: $("#email").value.trim(), password: $("#pw").value, full_name: $("#name").value.trim(), role: $("#role").value };
+  if (body.role === "doctor") body.doctor = { specialty: $("#spec").value.trim(), slot_minutes: +$("#slot").value };
+  try { await api("/api/admin/users", { method: "POST", body }); location.reload(); }
+  catch (err) { show("#msg", errText(err)); }
+};
+document.querySelectorAll("form[data-doctor]").forEach((f) => (f.onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await api(`/api/admin/doctors/${f.dataset.doctor}`, { method: "PATCH", body: { specialty: f.specialty.value, slot_minutes: +f.slot_minutes.value, bio: f.bio.value } });
+    show("#msg", "Profile saved.", "ok");
+  } catch (err) { show("#msg", errText(err)); }
+}));
+</script>
+{% endblock %}

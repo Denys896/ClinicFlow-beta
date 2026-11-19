@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, move_button %}
+{% block title %}Daily schedule{% endblock %}
+{% block content %}
+<div class="wrap">
+  <div class="page-head"><h1>Daily schedule</h1><p>All doctors for one day. Check patients in as they arrive, mark missed visits, and book by phone or for walk-ins.</p>
+    <form method="get" action="/reception" class="actions">
+      <a class="btn secondary small" href="/reception?day={{ prev_day }}">Previous day</a>
+      <input type="date" name="day" value="{{ day }}" style="width:auto" onchange="this.form.submit()">
+      <a class="btn secondary small" href="/reception?day={{ next_day }}">Next day</a>
+      <a class="btn secondary small" href="/reception">Today</a>
+    </form></div>
+  {% if unread %}<div class="msg info" role="status">You have {{ unread }} unread notification{{ 's' if unread != 1 }}. <a href="/notifications">Read them</a></div>{% endif %}
+  {% if linked %}<div class="msg ok" role="status">{{ linked }} is now linked to the account. Their visits are on the account's record.</div>{% endif %}
+  <div id="msg" class="msg" role="alert" hidden></div>
+  <div class="table-wrap">
+    {% if rows %}
+    <table><tr><th>Time</th><th>Doctor</th><th>Patient</th><th>Reason</th><th>Status</th><th></th></tr>
+      {% for a in rows %}
+      <tr><td style="white-space:nowrap">{{ a.start_at | clinic_time }} - {{ a.end_at | clinic_time }}</td><td>{{ a.doctor.full_name }}</td>
+        <td><a href="/reception/patient/{{ a.patient_id }}">{{ a.patient.full_name }}</a><br><span class="muted small" style="white-space:nowrap">{{ a.patient.phone | phone }}</span></td><td>{{ a.reason or '' }}</td><td>{{ badge(a.status) }}</td>
+        <td class="actions">
+          {% if a.status == 'booked' %}
+            <button class="btn secondary small" data-post="/api/appointments/{{ a.id }}/check-in">Check in</button>
+            <button class="btn danger small" data-post="/api/appointments/{{ a.id }}/no-show">No-show</button>
+            <button class="btn danger small" data-post="/api/appointments/{{ a.id }}/cancel" data-confirm="Cancel this appointment?">Cancel</button>
+            {{ move_button(a) }}
+          {% endif %}
+        </td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<p style="padding:14px 16px;margin:0" class="muted">No appointments on this day.</p>{% endif %}
+  </div>
+
+  <div class="panel" id="patients" style="margin-top:36px"><h3>Patients and new bookings</h3>
+    <p class="muted small">Search for a patient to book for them. <span class="badge completed">Has an online account</span> can log in. <span class="badge checked_in">Walk-in only, no account</span> was registered at the desk; if that person has since registered online, press <strong>Compare and link</strong>.</p>
+    <div class="tabs"><a href="#" id="t-find" class="on">Existing patient</a><a href="#" id="t-new">New walk-in patient</a></div>
+    <div id="p-find"><div class="field" style="max-width:360px"><label for="q">Search by name</label><input id="q" placeholder="Start typing a name"></div>
+      <div id="found" class="small"></div></div>
+    <div id="p-new" hidden><div class="row">
+      <div class="field"><label for="wn">Full name</label><input id="wn"></div>
+      <div class="field"><label for="wd">Date of birth</label><input id="wd" type="date"></div>
+      <div class="field"><label for="wp">Phone</label><input id="wp" type="tel" placeholder="+380 50 111 22 33"></div></div></div>
+    <p class="small muted" id="who">No patient chosen yet.</p>
+    <div class="row" style="max-width:640px">
+      <div class="field"><label for="doc">Doctor</label><select id="doc">{% for d in doctors %}<option value="{{ d.id }}">{{ d.full_name }} ({{ d.specialty }})</option>{% endfor %}</select></div>
+      <div class="field"><label for="bday">Date</label><input id="bday" type="date"></div></div>
+    <div id="slots"></div>
+    <div class="field" style="max-width:520px;margin-top:16px"><label for="reason">Reason (optional)</label><input id="reason" maxlength="300"></div>
+    <button class="btn" id="go" disabled>Book appointment</button>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+let patientId = null, walkIn = false, picked = null;
+wirePostButtons("#msg");
+document.querySelectorAll("[data-move]").forEach((b) => (b.onclick = () => openReschedule(
+  { id: b.dataset.move, doctor_id: b.dataset.doctorId, doctor: b.dataset.doctor, patient: b.dataset.patient, start_at: b.dataset.start },
+  () => location.reload())));
+
+function ready() { $("#go").disabled = !(picked && (patientId || (walkIn && $("#wn").value.trim() && $("#wd").value && $("#wp").value.trim()))); }
+function mode(newPatient) {
+  walkIn = newPatient; patientId = null;
+  $("#t-find").classList.toggle("on", !newPatient); $("#t-new").classList.toggle("on", newPatient);
+  $("#p-find").hidden = newPatient; $("#p-new").hidden = !newPatient;
+  $("#who").textContent = newPatient ? "A patient record without an account will be created." : "No patient chosen yet."; ready();
+}
+async function search() {
+  const q = $("#q").value.trim();
+  if (q.length < 2) { $("#found").innerHTML = `<span class="muted">Type at least two letters of the name.</span>`; return; }
+  const list = await api("/api/patients?q=" + encodeURIComponent(q));
+  $("#found").innerHTML = (list.length === 20 ? `<p class="muted">Showing the first 20 matches. Type more letters to narrow the list.</p>` : "") + list.map((p) => `<div class="found-row">
+    <button type="button" class="btn secondary small" data-p="${p.id}" data-n="${esc(p.full_name)}">${esc(p.full_name)}, born ${esc(p.date_of_birth)}</button> <a class="small" href="/reception/patient/${p.id}">Bookings</a>
+    ${p.has_account ? `<span class="badge completed">Has an online account</span>` : `<span class="badge checked_in">Walk-in only, no account</span> <a class="btn secondary small" href="/reception/link/${p.id}">Compare and link</a>`}</div>`).join("") || `<span class="muted">No patient found. Use "New walk-in patient".</span>`;
+  document.querySelectorAll("[data-p]").forEach((b) => (b.onclick = () => { patientId = +b.dataset.p; $("#who").textContent = "Booking for: " + b.dataset.n; ready(); }));
+}
+const picker = slotPicker($("#slots"), (v) => { picked = v; ready(); });
+const slots = () => picker.load($("#doc").value, $("#bday").value);
+$("#bday").value = todayISO(); $("#bday").min = todayISO(); $("#bday").max = todayISO(30);
+$("#t-find").onclick = (e) => { e.preventDefault(); mode(false); }; $("#t-new").onclick = (e) => { e.preventDefault(); mode(true); };
+let t; $("#q").oninput = () => { clearTimeout(t); t = setTimeout(search, 250); };
+["wn", "wd", "wp"].forEach((id) => ($("#" + id).oninput = ready));
+$("#doc").onchange = slots; $("#bday").onchange = slots; slots(); search();
+$("#go").onclick = async () => {
+  const body = { doctor_id: +$("#doc").value, start_at: picked, reason: $("#reason").value.trim() || null };
+  if (walkIn) body.walk_in = { full_name: $("#wn").value.trim(), date_of_birth: $("#wd").value, phone: $("#wp").value.trim() };
+  else body.patient_id = patientId;
+  try {
+    const a = await api("/api/appointments", { method: "POST", body });
+    location.href = "/reception?day=" + isoDay(a.start_at);
+  } catch (e) { show("#msg", errText(e)); window.scrollTo({ top: 0, behavior: "smooth" }); slots(); }
+};
+</script>
+{% endblock %}

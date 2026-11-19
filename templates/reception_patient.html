@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, move_button %}
+{% block title %}{{ patient.full_name }}{% endblock %}
+{% block content %}
+<div class="wrap">
+  <div class="page-head"><p class="small" style="margin:0"><a href="/reception">Back to the daily schedule</a></p>
+    <h1>{{ patient.full_name }}</h1>
+    <p style="margin-bottom:10px">Born {{ patient.date_of_birth.strftime("%d.%m.%Y") }}{% if patient.phone %} &middot; {{ patient.phone | phone }}{% endif %}</p>
+    <div class="actions">
+      {% if patient.user_id %}<span class="badge completed">Has an online account</span>
+      {% else %}<span class="badge checked_in">Walk-in only, no account</span>
+        <a class="btn secondary small" href="/reception/link/{{ patient.id }}">Compare and link</a>{% endif %}
+    </div></div>
+  <div id="msg" class="msg" role="alert" hidden></div>
+
+  {% macro table(rows, empty, actions) %}
+  <div class="table-wrap">
+    {% if rows %}
+    <table><tr><th>When</th><th>Doctor</th><th>Reason</th><th>Status</th><th></th></tr>
+      {% for a in rows %}
+      <tr><td style="white-space:nowrap">{{ a.start_at | clinic_dt }}</td><td>{{ a.doctor.full_name }}<br><span class="muted small">{{ a.doctor.specialty }}</span></td>
+        <td>{{ a.reason or '' }}</td><td>{{ badge(a.status) }}</td>
+        <td class="actions">{% if actions and a.status == 'booked' %}{{ move_button(a) }}
+          <button class="btn danger small" data-post="/api/appointments/{{ a.id }}/cancel" data-confirm="Cancel this appointment?">Cancel</button>{% endif %}</td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<p style="padding:14px 16px;margin:0" class="muted">{{ empty }}</p>{% endif %}
+  </div>
+  {% endmacro %}
+
+  <h2>Upcoming</h2>{{ table(upcoming, "No upcoming appointments.", true) }}
+  <h2 style="margin-top:36px">History</h2>{{ table(history, "No past appointments.", false) }}
+  <p class="small muted" style="margin:12px 0 60px">Visit notes are private to the patient and their doctor, so they are not shown here.</p>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+wirePostButtons("#msg");
+document.querySelectorAll("[data-move]").forEach((b) => (b.onclick = () => openReschedule(
+  { id: b.dataset.move, doctor_id: b.dataset.doctorId, doctor: b.dataset.doctor, patient: b.dataset.patient, start_at: b.dataset.start },
+  () => location.reload())));
+</script>
+{% endblock %}

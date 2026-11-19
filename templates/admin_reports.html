@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Reports{% endblock %}
+{% block content %}
+<div class="wrap">
+  <div class="page-head"><h1>Clinic report</h1><p>For each doctor: appointments held, cancellations, missed visits and how much of the available time was booked.</p>
+    <form method="get" action="/admin/reports" class="row" style="max-width:640px;align-items:end">
+      <div><label for="from">From</label><input id="from" name="date_from" type="date" value="{{ date_from }}" required></div>
+      <div><label for="to">To</label><input id="to" name="date_to" type="date" value="{{ date_to }}" required></div>
+      <div><button class="btn" type="submit">Show report</button></div></form></div>
+  {% if error %}<div class="msg err" role="alert">{{ error }}</div>{% endif %}
+  <div class="table-wrap">
+    {% if rows %}
+    <table><tr><th>Doctor</th><th>Specialty</th><th>Appointments</th><th>Cancellations</th><th>No-show rate</th><th>Booked time</th></tr>
+      {% for d in rows %}
+      <tr><td>{{ d.full_name }}</td><td>{{ d.specialty }}</td><td>{{ d.appointments }}</td><td>{{ d.cancellations }}</td><td>{{ (d.no_show_rate * 100) | round | int }}%</td>
+        <td>{{ (d.booked_share * 100) | round | int }}% <span class="muted small">({{ (d.booked_minutes / 60) | round | int }} of {{ (d.available_minutes / 60) | round | int }} hours)</span></td></tr>
+      {% endfor %}
+    </table>
+    {% endif %}
+  </div>
+  <p class="small muted" style="margin-top:12px">Appointments exclude cancelled ones. No-show rate = no-shows divided by appointments. Booked share = booked minutes divided by working-hour minutes minus time off.</p>
+</div>
+{% endblock %}

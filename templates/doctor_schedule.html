@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}Hours and time off{% endblock %}
+{% block content %}
+<div class="wrap">
+  <div class="page-head"><h1>Hours and time off</h1><p>Free times shown to patients are calculated from these working hours, minus your time off.</p></div>
+  <div id="msg" class="msg" role="alert" hidden></div>
+
+  <div class="panel"><h3>Your next 14 days</h3>
+    <p class="muted small">What patients can book: your weekly hours minus your time off. A day off is highlighted.</p>
+    <div class="table-wrap"><table>
+      <tr><th>Date</th><th>Working hours</th><th>Time off</th><th>Booked</th></tr>
+      {% for d in days %}
+      <tr class="{{ 'off-day' if d.day_off }}"><td style="white-space:nowrap">{{ d.date.strftime("%a %d %b") }}{% if d.today %} <span class="muted small">(today)</span>{% endif %}</td>
+        <td>{% if d.hours %}{{ d.hours | join(", ") }}{% else %}<span class="muted">Not working</span>{% endif %}</td>
+        <td>{% if d.off %}<span class="diff">{{ d.off | join("; ") }}</span>{% if d.day_off %} <span class="badge cancelled">Day off</span>{% endif %}{% else %}-{% endif %}</td>
+        <td>{{ d.booked or "-" }}</td></tr>
+      {% endfor %}
+    </table></div></div>
+
+  <div class="panel"><h3>Weekly working hours</h3>
+    <div id="hours"></div>
+    <div class="actions" style="margin-top:14px"><button class="btn" id="save">Save working hours</button></div></div>
+
+  <div class="panel"><h3>Time off</h3>
+    <form id="off"><div class="row">
+      <div class="field"><label for="from">From</label><input id="from" type="datetime-local" required></div>
+      <div class="field"><label for="to">To</label><input id="to" type="datetime-local" required></div>
+      <div class="field"><label for="why">Reason (optional)</label><input id="why" maxlength="200"></div></div>
+      <div id="clash" class="msg err" role="alert" hidden></div>
+      <div class="actions"><button class="btn" type="submit" id="add">Add time off</button><button class="btn danger" type="button" id="confirm" hidden>Cancel these appointments and add time off</button></div></form>
+    <h3 style="margin-top:28px">Upcoming time off</h3><div id="list" class="table-wrap"></div></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+let items = [];
+/* the next date of a weekday (0 = Monday), in the clinic's time zone */
+function nextOn(wd) {
+  const today = new Date(todayISO() + "T12:00:00");
+  const ahead = (wd - (today.getDay() + 6) % 7 + 7) % 7;
+  today.setDate(today.getDate() + ahead);
+  return (ahead === 0 ? "today, " : "next: ") + today.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+function drawHours() {
+  $("#hours").innerHTML = `<div class="table-wrap"><table><tr><th>Day</th><th>Intervals</th><th></th></tr>` + WEEKDAYS.map((name, wd) => `<tr><td>${name}<br><span class="muted small">${nextOn(wd)}</span></td>
+    <td>${items.map((i, idx) => ({ i, idx })).filter((x) => x.i.weekday === wd).map(({ i, idx }) => `<span class="actions" style="margin-bottom:6px">
+      <input type="time" data-f="start_time" data-idx="${idx}" value="${esc(i.start_time.slice(0, 5))}" style="width:auto"> to
+      <input type="time" data-f="end_time" data-idx="${idx}" value="${esc(i.end_time.slice(0, 5))}" style="width:auto">
+      <button class="btn danger small" data-del="${idx}">Remove</button></span><br>`).join("") || `<span class="muted">Not working</span>`}</td>
+    <td><button class="btn secondary small" data-add="${wd}">Add interval</button></td></tr>`).join("") + `</table></div>`;
+  document.querySelectorAll("[data-f]").forEach((el) => (el.onchange = () => (items[+el.dataset.idx][el.dataset.f] = el.value)));
+  document.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => { items.splice(+b.dataset.del, 1); drawHours(); }));
+  document.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => { items.push({ weekday: +b.dataset.add, start_time: "09:00", end_time: "13:00" }); drawHours(); }));
+}
+async function loadOff() {
+  const t = await api("/api/doctors/me/time-off");
+  $("#list").innerHTML = t.length ? `<table><tr><th>From</th><th>To</th><th>Reason</th><th></th></tr>` + t.map((x) => `<tr><td>${esc(fmtDateTime(x.start_at))}</td><td>${esc(fmtDateTime(x.end_at))}</td><td>${esc(x.reason || "")}</td>
+    <td><button class="btn danger small" data-rm="${x.id}">Remove</button></td></tr>`).join("") + `</table>` : `<p style="padding:14px 16px;margin:0" class="muted">No time off planned.</p>`;
+  document.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = async () => { await api(`/api/doctors/me/time-off/${b.dataset.rm}`, { method: "DELETE" }); loadOff(); }));
+}
+async function submitOff(confirm) {
+  hide("#clash"); $("#confirm").hidden = true;
+  try {
+    const r = await api("/api/doctors/me/time-off", { method: "POST", body: { start_at: $("#from").value + ":00", end_at: $("#to").value + ":00", reason: $("#why").value.trim() || null, confirm } });
+    show("#msg", r.cancelled_appointments ? `Time off added. ${r.cancelled_appointments} appointment(s) cancelled and the patients notified.` : "Time off added.", "ok");
+    $("#off").reset(); loadOff();
+  } catch (e) {
+    if (e.status === 409 && e.data.appointments) {
+      show("#clash", "These appointments fall into this period and will be cancelled if you continue: " + e.data.appointments.map((a) => `${fmtDateTime(a.start_at)} (${a.patient})`).join("; "));
+      $("#confirm").hidden = false;
+    } else show("#msg", errText(e));
+  }
+}
+(async () => {
+  items = await api("/api/doctors/me/working-hours"); drawHours(); loadOff();
+  $("#save").onclick = async () => {
+    try { items = await api("/api/doctors/me/working-hours", { method: "PUT", body: items }); drawHours(); show("#msg", "Working hours saved.", "ok"); }
+    catch (e) { show("#msg", errText(e)); }
+  };
+  $("#off").onsubmit = (e) => { e.preventDefault(); submitOff(false); };
+  $("#confirm").onclick = () => submitOff(true);
+})();
+</script>
+{% endblock %}

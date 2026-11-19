@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}{% endblock %} - {{ clinic.name }}</title>
+<link rel="stylesheet" href="/static/css/site.css"></head>
+<body>
+{% set user = request.state.user %}
+{% set path = request.url.path %}
+<div class="topbar"><div class="wrap"><span>{{ clinic.address }}</span><span>{{ clinic.phone }}</span><span>{{ clinic.hours[0][0] }}, {{ clinic.hours[0][1] }}</span></div></div>
+<header class="site"><div class="wrap">
+  <a class="brand" href="/">{{ clinic.name }}<span>Appointments by ClinicFlow</span></a>
+  <nav class="main">
+    {% if not user %}
+      <a href="/" class="{{ 'on' if path == '/' }}">Home</a>
+      <a href="/about" class="{{ 'on' if path == '/about' }}">About the clinic</a>
+      <a href="/doctors" class="{{ 'on' if path == '/doctors' }}">Our doctors</a>
+      <a href="/contact" class="{{ 'on' if path == '/contact' }}">Contact</a>
+    {% else %}
+      {% if has_permission(user, "book_online") %}<a href="/book" class="{{ 'on' if path == '/book' }}">Book appointment</a>{% endif %}
+      {% if has_permission(user, "view_own_history") %}<a href="/appointments" class="{{ 'on' if path == '/appointments' }}">My appointments</a>{% endif %}
+      {% if has_permission(user, "view_day_schedule") %}<a href="/reception" class="{{ 'on' if path == '/reception' }}">Daily schedule</a>{% endif %}
+      {% if has_permission(user, "view_agenda") %}<a href="/doctor" class="{{ 'on' if path == '/doctor' }}">My agenda</a>{% endif %}
+      {% if has_permission(user, "view_own_patients") %}<a href="/doctor/patients" class="{{ 'on' if path.startswith('/doctor/patient') }}">My patients</a>{% endif %}
+      {% if has_permission(user, "edit_own_schedule") %}<a href="/doctor/schedule" class="{{ 'on' if path == '/doctor/schedule' }}">Hours and time off</a>{% endif %}
+      {% if has_permission(user, "use_notifications") %}<a href="/notifications" class="{{ 'on' if path == '/notifications' }}">Notifications</a>{% endif %}
+      {% if has_permission(user, "manage_accounts") %}<a href="/admin" class="{{ 'on' if path == '/admin' }}">Staff and doctors</a>{% endif %}
+      {% if has_permission(user, "view_audit") %}<a href="/admin/audit" class="{{ 'on' if path == '/admin/audit' }}">Audit log</a>{% endif %}
+      {% if has_permission(user, "view_reports") %}<a href="/admin/reports" class="{{ 'on' if path == '/admin/reports' }}">Reports</a>{% endif %}
+    {% endif %}
+  </nav>
+  <div class="account">
+    {% if user %}
+      <div class="who">{{ user.full_name }}<small>{{ user.role }}</small></div>
+      <form method="post" action="/logout"><button class="btn secondary small" type="submit">Log out</button></form>
+    {% else %}
+      <a href="/login">Log in</a><a class="btn small" href="/login?next=/book">Book appointment</a>
+    {% endif %}
+  </div>
+</div></header>
+<main>{% block content %}{% endblock %}</main>
+<footer class="site"><div class="wrap"><div class="cols">
+  <div><h3>{{ clinic.name }}</h3><p>{{ clinic.tagline }}.</p></div>
+  <div><h3>Visit us</h3><p>{{ clinic.address }}<br>{{ clinic.phone }}<br>{{ clinic.email }}</p></div>
+  <div><h3>Opening hours</h3>{% for day, hours in clinic.hours %}<div>{{ day }}: {{ hours }}</div>{% endfor %}</div>
+</div><div class="small">Online appointment booking is provided by ClinicFlow. Photographs: Unsplash (see static/img/CREDITS.txt).</div></div></footer>
+<script>const CLINIC_TZ = "{{ clinic.timezone }}";</script>
+<script src="/static/js/app.js"></script>
+{% block scripts %}{% endblock %}
+</body></html>

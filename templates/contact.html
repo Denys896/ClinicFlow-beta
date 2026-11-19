@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Contact{% endblock %}
+{% block content %}
+<div class="wrap">
+  <div class="page-head"><h1>Contact and opening hours</h1><p>Reception can help with bookings, changes and questions about your visit.</p></div>
+  <div class="cols">
+    <div class="panel"><h3>Address</h3><p>{{ clinic.address }}</p><p class="small muted">Ground floor, step-free entrance. Please arrive 10 minutes before your appointment.</p></div>
+    <div class="panel"><h3>Reception</h3><p>Phone: {{ clinic.phone }}<br>Email: {{ clinic.email }}</p><p class="small muted">For urgent or life-threatening symptoms call the emergency number, do not wait for an appointment.</p></div>
+    <div class="panel"><h3>Opening hours</h3><dl class="hours">{% for day, hours in clinic.hours %}<dt>{{ day }}</dt><dd>{{ hours }}</dd>{% endfor %}</dl></div>
+  </div>
+  <p style="margin:24px 0 60px"><a class="btn" href="/login?next=/book">Book online</a></p>
+</div>
+{% endblock %}
