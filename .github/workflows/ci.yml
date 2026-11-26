@@ -1,7 +1,21 @@
 name: tests
 on: [push, pull_request]
 
+permissions:
+  contents: read   # the workflow only reads the repository; it needs no other right
+
 jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Known vulnerabilities in the dependencies
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt
   test:
     runs-on: ubuntu-latest
     services:

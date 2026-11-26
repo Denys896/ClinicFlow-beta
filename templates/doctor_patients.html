@@ -1,11 +1,12 @@
 {% extends "base.html" %}
+{% from "_macros.html" import pager %}
 {% block title %}My patients{% endblock %}
 {% block content %}
 <div class="wrap">
   <div class="page-head"><h1>My patients</h1>
-    <p>Patients who have, or had, an appointment with you. You see only your own patients and only the notes you wrote.</p>
+    <p>Patients who have, or had, an appointment with you, the most recently seen first. You see only your own patients and only the notes you wrote.</p>
     <form method="get" action="/doctor/patients" class="actions">
-      <input name="q" value="{{ q }}" placeholder="Search by name" style="max-width:320px">
+      <input name="q" value="{{ q }}" placeholder="Name, phone, email or date of birth" aria-label="Search your patients" style="max-width:360px">
       <button class="btn secondary" type="submit">Search</button>
       {% if q %}<a href="/doctor/patients">Show all</a>{% endif %}
     </form></div>
@@ -18,8 +19,9 @@
         <td><a class="btn secondary small" href="/doctor/patient/{{ patient.id }}">Open</a></td></tr>
       {% endfor %}
     </table>
-    {% else %}<p style="padding:14px 16px;margin:0" class="muted">{{ "No patient of yours matches this name." if q else "You have no patients yet." }}</p>{% endif %}
+    {% else %}<p style="padding:14px 16px;margin:0" class="muted">{{ "No patient of yours matches this search." if q else "You have no patients yet." }}</p>{% endif %}
   </div>
-  <p class="small muted" style="margin:12px 0 60px">Shows up to 50 patients. Type part of a name to narrow the list.</p>
+  {{ pager("/doctor/patients", query, offset, size, more, shown) }}
+  <div style="margin-bottom:60px"></div>
 </div>
 {% endblock %}

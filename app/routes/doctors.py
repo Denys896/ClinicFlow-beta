@@ -1,6 +1,6 @@
 from datetime import date, datetime, time
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import delete, select
@@ -19,9 +19,10 @@ manage_schedule = require_permission("edit_own_schedule")
 
 # ---------- public ----------
 @router.get("")
-def list_doctors(specialty: str | None = None, session: Session = Depends(get_session)):
-    """FR9: search by specialty. Public, because the clinic website shows the team."""
-    return [doctor_out(d) for d in find_doctors(session, specialty)]
+def list_doctors(specialty: str | None = None, q: str | None = None, limit: int = Query(50, ge=1, le=100),
+                 offset: int = Query(0, ge=0), session: Session = Depends(get_session)):
+    """FR9: search by specialty and by name, one page at a time. Public, because the clinic website shows the team."""
+    return [doctor_out(d) for d in find_doctors(session, specialty, q, limit, offset)]
 
 
 # ---------- the doctor's own schedule (FR6, FR7) ----------

@@ -1,21 +1,25 @@
 {% extends "base.html" %}
+{% from "_macros.html" import pager %}
 {% block title %}Our doctors{% endblock %}
 {% block content %}
 <div class="wrap">
-  <div class="page-head"><h1>Our doctors</h1><p>Choose a specialty to narrow the list, then book with the doctor you want.</p>
-    <form method="get" action="/doctors" style="max-width:320px">
-      <label for="spec">Specialty</label>
-      <select id="spec" name="specialty" onchange="this.form.submit()">
-        <option value="">All specialties</option>
-        {% for s in specialties %}<option {{ 'selected' if s == selected }}>{{ s }}</option>{% endfor %}
-      </select><noscript><button class="btn small" type="submit">Show</button></noscript>
+  <div class="page-head"><h1>Our doctors</h1><p>Choose a specialty or type a name to narrow the list, then book with the doctor you want.</p>
+    <form method="get" action="/doctors" class="row" style="max-width:720px;align-items:end">
+      <div class="field"><label for="spec">Specialty</label>
+        <select id="spec" name="specialty" onchange="this.form.submit()">
+          <option value="">All specialties</option>
+          {% for s in specialties %}<option {{ 'selected' if s == selected }}>{{ s }}</option>{% endfor %}
+        </select></div>
+      <div class="field"><label for="q">Doctor's name</label><input id="q" name="q" value="{{ q }}" placeholder="Start typing a name"></div>
+      <div class="field"><button class="btn" type="submit">Search</button></div>
     </form></div>
   <div class="cols">
     {% for d in doctors %}
     <div class="card doctor">{% if d.photo %}<img src="{{ d.photo }}" alt="Portrait of {{ d.full_name }}" loading="lazy">{% else %}<div class="no-photo">No photo yet</div>{% endif %}
       <div class="body"><h3>{{ d.full_name }}</h3><p class="muted">{{ d.specialty }} &middot; {{ d.slot_minutes }}-minute visits</p>
         <p>{{ d.bio or "" }}</p><a class="btn small" href="/login?next=/book%3Fdoctor%3D{{ d.id }}">Book with {{ d.full_name }}</a></div></div>
-    {% else %}<p class="muted">No doctors match this specialty.</p>{% endfor %}
+    {% else %}<p class="muted">No doctors match.</p>{% endfor %}
   </div>
+  {{ pager("/doctors", query, offset, size, more, shown) }}
 </div>
 {% endblock %}

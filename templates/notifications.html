@@ -9,8 +9,7 @@
     <table><tr><th>When</th><th>Message</th><th></th></tr>
       {% for n in items %}
       <tr><td style="white-space:nowrap">{{ n.created_at | clinic_dt }}</td><td>{% if n.is_read %}{{ n.message }}{% else %}<strong>{{ n.message }}</strong>{% endif %}</td>
-        <td class="actions">{% if n.link %}<a class="btn small" href="{{ n.link }}">Open</a>{% endif %}
-          {% if not n.is_read %}<button class="btn secondary small" data-post="/api/notifications/{{ n.id }}/read">Mark as read</button>{% endif %}</td></tr>
+        <td class="actions">{% if not n.is_read %}<button class="btn secondary small" data-post="/api/notifications/{{ n.id }}/read">Mark as read</button>{% endif %}</td></tr>
       {% endfor %}
     </table>
     {% else %}<p style="padding:14px 16px;margin:0" class="muted">No notifications yet.</p>{% endif %}

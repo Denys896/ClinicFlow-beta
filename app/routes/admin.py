@@ -1,7 +1,8 @@
+from collections import defaultdict
 from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, EmailStr, Field, model_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -11,16 +12,28 @@ from ..db import get_session
 from ..deps import require_permission
 from ..models import Appointment, AuditLog, Doctor, TimeOff, User, WorkingHours
 from ..security import hash_password
-from ..services import audit, doctor_out, find_doctors
+from ..services import audit, canonical_specialty, doctor_out, find_doctors
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 accounts = require_permission("manage_accounts")
 
 
+def tidy_specialty(value):
+    """Extra spaces out; at least two characters are left."""
+    if value is None:
+        return value
+    value = " ".join(value.split())
+    if len(value) < 2:
+        raise ValueError("The specialty needs at least 2 characters")
+    return value
+
+
 class DoctorProfile(BaseModel):
-    specialty: str = Field(min_length=2, max_length=100)
+    specialty: str = Field(max_length=100)
     slot_minutes: int = 30
     bio: str | None = Field(None, max_length=1000)
+
+    _specialty = field_validator("specialty")(tidy_specialty)
 
     @model_validator(mode="after")
     def valid_length(self):
@@ -49,9 +62,11 @@ class ActiveIn(BaseModel):
 
 class DoctorEdit(BaseModel):
     full_name: str | None = Field(None, min_length=2, max_length=200)
-    specialty: str | None = Field(None, min_length=2, max_length=100)
+    specialty: str | None = Field(None, max_length=100)
     slot_minutes: int | None = None
     bio: str | None = Field(None, max_length=1000)
+
+    _specialty = field_validator("specialty")(tidy_specialty)
 
     @model_validator(mode="after")
     def valid_length(self):
@@ -68,7 +83,8 @@ def create_staff(s: StaffIn, user=Depends(accounts), session: Session = Depends(
     try:
         session.flush()
         if s.role == "doctor":
-            session.add(Doctor(user_id=account.id, **s.doctor.model_dump()))
+            profile = {**s.doctor.model_dump(), "specialty": canonical_specialty(session, s.doctor.specialty)}
+            session.add(Doctor(user_id=account.id, **profile))
             session.flush()
     except IntegrityError:
         raise HTTPException(409, "This email is already registered")
@@ -99,6 +115,8 @@ def edit_doctor(doctor_id: int, e: DoctorEdit, user=Depends(require_permission("
     doctor = session.get(Doctor, doctor_id)
     if doctor is None:
         raise HTTPException(404, "Doctor not found")
+    if "specialty" in fields:  # reuse the spelling of a specialty that exists
+        fields["specialty"] = canonical_specialty(session, fields["specialty"])
     if "full_name" in fields:  # the name is stored once, on the user
         doctor.user.full_name = fields.pop("full_name")
     for field, value in fields.items():
@@ -138,22 +156,26 @@ def doctor_report(session: Session, date_from: date, date_to: date):
         raise HTTPException(422, "Choose a range of at most 93 days, ending after it starts")
     lo = datetime.combine(date_from, datetime.min.time(), TZ)
     hi = datetime.combine(date_to + timedelta(days=1), datetime.min.time(), TZ)
+    a = Appointment
+    counts = {row[0]: row[1:] for row in session.execute(select(  # one query for every doctor
+        a.doctor_id, func.count().filter(a.status != "cancelled"), func.count().filter(a.status == "cancelled"),
+        func.count().filter(a.status == "no_show"),
+        func.coalesce(func.sum(func.extract("epoch", a.end_at - a.start_at) / 60).filter(a.status.in_(ACTIVE)), 0),
+    ).where(a.start_at >= lo, a.start_at < hi).group_by(a.doctor_id))}
+    hours_of, off_of = defaultdict(list), defaultdict(list)
+    for h in session.scalars(select(WorkingHours)):
+        hours_of[h.doctor_id].append(h)
+    for o in session.scalars(select(TimeOff).where(TimeOff.start_at < hi, TimeOff.end_at > lo)):
+        off_of[o.doctor_id].append(o)
     out = []
     for d in find_doctors(session):
-        a = Appointment
-        held, cancelled, missed, minutes = session.execute(select(
-            func.count().filter(a.status != "cancelled"), func.count().filter(a.status == "cancelled"),
-            func.count().filter(a.status == "no_show"),
-            func.coalesce(func.sum(func.extract("epoch", a.end_at - a.start_at) / 60).filter(a.status.in_(ACTIVE)), 0),
-        ).where(a.doctor_id == d.id, a.start_at >= lo, a.start_at < hi)).one()
-        hours = session.scalars(select(WorkingHours).where(WorkingHours.doctor_id == d.id)).all()
-        off = session.scalars(select(TimeOff).where(TimeOff.doctor_id == d.id, TimeOff.start_at < hi, TimeOff.end_at > lo)).all()
+        held, cancelled, missed, minutes = counts.get(d.id, (0, 0, 0, 0))
         available, day = 0.0, date_from
         while day <= date_to:
-            for h in (h for h in hours if h.weekday == day.weekday()):
+            for h in (h for h in hours_of[d.id] if h.weekday == day.weekday()):
                 s, e = datetime.combine(day, h.start_time, TZ), datetime.combine(day, h.end_time, TZ)
                 free = (e - s).total_seconds() / 60
-                for o in off:  # subtract the part of each interval that time off covers
+                for o in off_of[d.id]:  # subtract the part of each interval that time off covers
                     free -= max((min(e, o.end_at) - max(s, o.start_at)).total_seconds() / 60, 0)
                 available += max(free, 0)
             day += timedelta(days=1)

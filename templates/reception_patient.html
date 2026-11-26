@@ -6,11 +6,14 @@
   <div class="page-head"><p class="small" style="margin:0"><a href="/reception">Back to the daily schedule</a></p>
     <h1>{{ patient.full_name }}</h1>
     <p style="margin-bottom:10px">Born {{ patient.date_of_birth.strftime("%d.%m.%Y") }}{% if patient.phone %} &middot; {{ patient.phone | phone }}{% endif %}</p>
-    <div class="actions">
-      {% if patient.user_id %}<span class="badge completed">Has an online account</span>
-      {% else %}<span class="badge checked_in">Walk-in only, no account</span>
-        <a class="btn secondary small" href="/reception/link/{{ patient.id }}">Compare and link</a>{% endif %}
-    </div></div>
+    {% if patient.user and patient.user.password_hash %}<span class="badge completed">Has an online account</span> <span class="muted small">{{ patient.user.email }}</span>
+    {% elif patient.user %}<span class="badge booked">Invited</span> <span class="muted small">{{ patient.user.email }}. The patient has not set a password yet. The log-in page has a link for it: "Been to the clinic in person?".</span>
+    {% else %}<span class="badge checked_in">No online account</span>
+      <form id="email-form" class="actions" style="margin-top:10px;max-width:520px">
+        <input id="email" type="email" placeholder="Patient's email" aria-label="Patient's email" required>
+        <button class="btn secondary small" type="submit">Add email</button></form>
+      <p class="muted small" style="margin:6px 0 0">Read the email back to the patient. They can then set up an online account with a code sent to it.</p>{% endif %}
+  </div>
   <div id="msg" class="msg" role="alert" hidden></div>
 
   {% macro table(rows, empty, actions) %}
@@ -36,6 +39,13 @@
 {% block scripts %}
 <script>
 wirePostButtons("#msg");
+{% if not patient.user %}
+$("#email-form").onsubmit = async (e) => {
+  e.preventDefault();
+  try { await api("/api/patients/{{ patient.id }}/email", { method: "POST", body: { email: $("#email").value.trim() } }); location.reload(); }
+  catch (err) { show("#msg", errText(err)); }
+};
+{% endif %}
 document.querySelectorAll("[data-move]").forEach((b) => (b.onclick = () => openReschedule(
   { id: b.dataset.move, doctor_id: b.dataset.doctorId, doctor: b.dataset.doctor, patient: b.dataset.patient, start_at: b.dataset.start },
   () => location.reload())));

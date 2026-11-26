@@ -1,11 +1,12 @@
 {% extends "base.html" %}
+{% from "_macros.html" import pager %}
 {% block title %}Audit log{% endblock %}
 {% block content %}
 <div class="wrap">
   <div class="page-head"><h1>Audit log</h1><p>Every booking, cancellation, status change and account change, with who did it and when.</p>
     <form method="get" action="/admin/audit" class="row" style="max-width:900px;align-items:end">
       <div><label for="action">Action</label><select id="action" name="action"><option value="">Any</option>
-        {% for a in ("book", "cancelled", "reschedule", "checked_in", "no_show", "completed", "read_note", "view_patient", "create_user", "deactivate", "activate", "add_time_off") %}<option {{ 'selected' if a == action }}>{{ a }}</option>{% endfor %}</select></div>
+        {% for a in ("book", "cancelled", "reschedule", "checked_in", "no_show", "completed", "read_note", "view_patient", "create_user", "deactivate", "activate", "add_time_off", "claim_account") %}<option {{ 'selected' if a == action }}>{{ a }}</option>{% endfor %}</select></div>
       <div><label for="entity">Entity</label><select id="entity" name="entity"><option value="">Any</option>
         {% for e in ("appointment", "user", "doctor", "patient") %}<option {{ 'selected' if e == entity }}>{{ e }}</option>{% endfor %}</select></div>
       <div><label for="from">From</label><input id="from" name="date_from" type="date" value="{{ date_from }}"></div>
@@ -21,10 +22,6 @@
     </table>
     {% else %}<p style="padding:14px 16px;margin:0" class="muted">No entries match.</p>{% endif %}
   </div>
-  <div class="actions" style="margin-top:16px">
-    {% if offset > 0 %}<a class="btn secondary small" href="/admin/audit?{{ query }}&offset={{ [offset - size, 0] | max }}">Newer</a>{% endif %}
-    {% if rows | length == size %}<a class="btn secondary small" href="/admin/audit?{{ query }}&offset={{ offset + size }}">Older</a>{% endif %}
-    <span class="muted small">Entries {{ offset + 1 }} to {{ offset + rows | length }}</span>
-  </div>
+  {{ pager("/admin/audit", query, offset, size, more, shown) }}
 </div>
 {% endblock %}

@@ -23,6 +23,7 @@
       {% if has_permission(user, "edit_own_schedule") %}<a href="/doctor/schedule" class="{{ 'on' if path == '/doctor/schedule' }}">Hours and time off</a>{% endif %}
       {% if has_permission(user, "use_notifications") %}<a href="/notifications" class="{{ 'on' if path == '/notifications' }}">Notifications</a>{% endif %}
       {% if has_permission(user, "manage_accounts") %}<a href="/admin" class="{{ 'on' if path == '/admin' }}">Staff and doctors</a>{% endif %}
+      {% if has_permission(user, "edit_doctor_profile") %}<a href="/admin/doctors" class="{{ 'on' if path == '/admin/doctors' }}">Doctor profiles</a>{% endif %}
       {% if has_permission(user, "view_audit") %}<a href="/admin/audit" class="{{ 'on' if path == '/admin/audit' }}">Audit log</a>{% endif %}
       {% if has_permission(user, "view_reports") %}<a href="/admin/reports" class="{{ 'on' if path == '/admin/reports' }}">Reports</a>{% endif %}
     {% endif %}

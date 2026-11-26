@@ -11,16 +11,20 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
-from .config import CLINIC, COOKIE, MIN_PASSWORD_LENGTH, SESSION_HOURS
+from . import mail
+from .claims import claim_account, request_code
+from .config import CLAIM_CODE_MINUTES, CLINIC, COOKIE, COOKIE_SECURE, MIN_PASSWORD_LENGTH, SESSION_HOURS
 from .db import get_session
 from .deps import get_current_user, require_permission
-from .models import Appointment, LoginSession, Notification, Patient, TimeOff, User, WorkingHours
+from .models import Appointment, Doctor, LoginSession, Notification, Patient, TimeOff, User, WorkingHours
 from .permissions import has_permission
 from .routes.admin import audit_entries, doctor_report
 from .security import DUMMY_HASH, hash_password, verify_password
-from .services import LOAD, TZ, appointments_on, required_phone, audit, find_doctors, format_phone, notify_receptionists, now, past_date
+from .services import (LOAD, TZ, appointments_on, audit, find_doctors, format_phone, now, past_date, patient_filter,
+                       required_phone, specialty_list)
+from .throttle import clear_failures, client_ip, record_failure, wait_minutes
 
 router = APIRouter(include_in_schema=False)
 templates = Jinja2Templates(directory="templates")
@@ -37,8 +41,8 @@ STATUS = {"booked": "Booked", "checked_in": "Checked in", "completed": "Complete
 templates.env.filters["status_label"] = lambda s: STATUS.get(s, s)
 
 
-def render(request: Request, name: str, status_code=200, **context):
-    return templates.TemplateResponse(request, name, context, status_code=status_code)
+def render(request: Request, name: str, status_code=200, headers=None, **context):
+    return templates.TemplateResponse(request, name, context, status_code=status_code, headers=headers)
 
 
 def to_date(value, default=None):
@@ -49,8 +53,11 @@ def to_date(value, default=None):
 
 
 def safe_next(target):
-    """Only paths on this site: never an address that sends the user elsewhere."""
-    return target if target and target.startswith("/") and not target.startswith("//") else None
+    """Only paths on this site: never an address that sends the user elsewhere. A backslash is refused because browsers
+    read `/\\evil.example` as `//evil.example`, and so are control characters (browsers drop a tab inside a link)."""
+    if not target or not target.startswith("/") or target.startswith("//") or "\\" in target:
+        return None
+    return None if any(ord(c) < 32 or ord(c) == 127 for c in target) else target
 
 
 # ---------- login, logout, registration ----------
@@ -65,7 +72,8 @@ def start_login(session: Session, user: User, next_url=None):
     response = RedirectResponse(safe_next(next_url) or HOME[user.role], status_code=303)  # 303: the browser follows with GET
     response.set_cookie(COOKIE, token, max_age=SESSION_HOURS * 3600,
                         httponly=True,  # JavaScript cannot read it (stops XSS theft)
-                        samesite="lax")  # not sent on cross-site POSTs (stops CSRF)
+                        samesite="lax",  # not sent on cross-site POSTs (stops CSRF)
+                        secure=COOKIE_SECURE)  # with COOKIE_SECURE=1 the browser sends it only over HTTPS
     return response
 
 
@@ -78,12 +86,21 @@ def login_page(request: Request, user=Depends(get_current_user)):
 
 
 @router.post("/login")
-def login(request: Request, email: Annotated[str, Form(min_length=1)], password: Annotated[str, Form(min_length=1)],
-          next: Annotated[str, Form()] = "", session: Session = Depends(get_session)):
-    user = session.scalar(select(User).where(User.email == email.strip().lower()))
-    ok = verify_password(password, user.password_hash if user else DUMMY_HASH)
-    if user is None or not ok or not user.is_active:  # unknown email, wrong password and deactivated: one answer
+def login(request: Request, email: Annotated[str, Form(min_length=1, max_length=255)],
+          password: Annotated[str, Form(min_length=1, max_length=128)],  # no real password is longer, and scrypt time grows with length
+          next: Annotated[str, Form(max_length=300)] = "", session: Session = Depends(get_session)):
+    email, ip = email.strip().lower(), client_ip(request)
+    wait = wait_minutes(session, "login", ip, email)
+    if wait:  # the same answer for every email, so it tells nothing about accounts; nothing is checked while blocked
+        return render(request, "login.html", status_code=429, headers={"Retry-After": str(wait * 60)}, email=email, next=next,
+                      error=f"Too many failed log-in attempts. Try again in about {wait} minute{'s' if wait != 1 else ''}.")
+    user = session.scalar(select(User).where(User.email == email))
+    ok = verify_password(password, (user.password_hash if user else None) or DUMMY_HASH)
+    # unknown email, no password yet (made at the desk), wrong password and deactivated: one answer
+    if user is None or user.password_hash is None or not ok or not user.is_active:
+        record_failure(session, "login", ip, email)  # saved: the route answers with a page, so get_session commits
         return render(request, "login.html", status_code=401, error="Wrong email or password", email=email, next=next)
+    clear_failures(session, "login", ip, email)
     return start_login(session, user, next)
 
 
@@ -94,7 +111,7 @@ def logout(request: Request, session: Session = Depends(get_session)):
         session.execute(delete(LoginSession).where(LoginSession.token == token))  # the row FIRST: kills every copy
         session.commit()
     response = RedirectResponse("/login", status_code=303)
-    response.delete_cookie(COOKIE)
+    response.delete_cookie(COOKIE, httponly=True, samesite="lax", secure=COOKIE_SECURE)
     return response
 
 
@@ -136,21 +153,76 @@ def register(request: Request, full_name: Annotated[str, Form()], email: Annotat
         session.flush()
     except IntegrityError:
         session.rollback()
-        return fail("This email is already registered", 409)
+        # the same message whether the account is active or waiting for its owner: the page offers the way in for both
+        return render(request, "register.html", status_code=409, error="This email is already used", claim_hint=True, **form)
     session.add(Patient(user_id=user.id, full_name=full_name, date_of_birth=born, phone=phone))
-    for walk_in in session.scalars(select(Patient).where(Patient.user_id.is_(None),
-                                                         func.lower(func.trim(Patient.full_name)) == full_name.lower())):
-        same_birth = "The date of birth is the same too." if walk_in.date_of_birth == born else "The date of birth is different."
-        notify_receptionists(session, f"A new account ({email}) has the same name as the walk-in patient {walk_in.full_name}, "
-                                      f"born {walk_in.date_of_birth:%d.%m.%Y}. {same_birth} If it is the same person, check their "
-                                      "identity and link the records.", link=f"/reception/link/{walk_in.id}")
     return start_login(session, user)
+
+
+# ---------- a patient registered at the desk sets a password ----------
+def claim_form(request: Request, status_code=200, headers=None, **context):
+    return render(request, "claim.html", status_code=status_code, headers=headers, demo_mail=mail.BACKEND == "outbox", **context)
+
+
+@router.get("/claim")
+def claim_page(request: Request, email: str = "", user=Depends(get_current_user)):
+    if user:
+        return RedirectResponse(HOME[user.role], status_code=303)
+    return claim_form(request, email=email.strip())
+
+
+@router.post("/claim/request")
+def claim_request(request: Request, email: Annotated[str, Form()], session: Session = Depends(get_session)):
+    try:
+        email = validate_email(email.strip(), check_deliverability=False).normalized.lower()
+    except EmailNotValidError:
+        return claim_form(request, 400, email=email, error="Please enter a valid email address")
+    request_code(session, email)
+    # the same answer for every email: the page must not reveal which ones the clinic knows
+    return claim_form(request, email=email, notice=f"If this email has a clinic record waiting, we sent a 6-digit code to it. "
+                                                   f"It works for {CLAIM_CODE_MINUTES} minutes.")
+
+
+@router.post("/claim")
+def claim(request: Request, email: Annotated[str, Form(max_length=255)] = "", code: Annotated[str, Form(max_length=20)] = "",
+          date_of_birth: Annotated[str, Form(max_length=20)] = "", password: Annotated[str, Form(max_length=1000)] = "",
+          session: Session = Depends(get_session)):
+    def fail(message, status=400, **headers):
+        return claim_form(request, status, email=email, date_of_birth=date_of_birth, error=message, headers=headers or None)
+
+    try:
+        email = validate_email(email.strip(), check_deliverability=False).normalized.lower()
+        born = date.fromisoformat(date_of_birth)
+    except EmailNotValidError:
+        return fail("Please enter a valid email address")
+    except ValueError:
+        return fail("Please enter your date of birth")
+    if not MIN_PASSWORD_LENGTH <= len(password) <= 128:  # checked first, so a typo here does not use up a try
+        return fail(f"Password must be {MIN_PASSWORD_LENGTH} to 128 characters")
+    ip, code = client_ip(request), code.strip()
+    wait = wait_minutes(session, "claim", ip, email)
+    if wait:
+        return fail(f"Too many wrong codes. Try again in about {wait} minute{'s' if wait != 1 else ''}.", 429, **{"Retry-After": str(wait * 60)})
+    user = claim_account(session, email, code, born, password) if re.fullmatch(r"\d{6}", code) else None
+    if user is None:  # one message for a wrong code, a wrong date of birth, an old code and an unknown email
+        record_failure(session, "claim", ip, email)
+        return fail("The code or the date of birth is wrong, or the code has expired. Ask for a new code.")
+    clear_failures(session, "claim", ip, email)
+    return start_login(session, user)
+
+
+@router.get("/dev/outbox")
+def outbox(request: Request):
+    """The emails the app would have sent. Only exists for the outbox backend."""
+    if mail.BACKEND != "outbox":
+        raise HTTPException(404, "Not found")
+    return render(request, "outbox.html", messages=list(mail.outbox))
 
 
 # ---------- public pages ----------
 @router.get("/")
 def index(request: Request, session: Session = Depends(get_session)):
-    return render(request, "index.html", team=find_doctors(session)[:4])
+    return render(request, "index.html", team=find_doctors(session, limit=4))
 
 
 @router.get("/about")
@@ -164,17 +236,21 @@ def contact(request: Request):
 
 
 @router.get("/doctors")
-def doctors(request: Request, specialty: str = "", session: Session = Depends(get_session)):
-    return render(request, "doctors.html", doctors=find_doctors(session, specialty), selected=specialty,
-                  specialties=sorted({d.specialty for d in find_doctors(session)}))
+def doctors(request: Request, specialty: str = "", q: str = "", offset: int = 0, session: Session = Depends(get_session)):
+    size, offset = 12, max(offset, 0)
+    found = find_doctors(session, specialty, q, size + 1, offset)  # one more than a page tells whether there is a next page
+    return render(request, "doctors.html", doctors=found[:size], more=len(found) > size, selected=specialty, q=q.strip(),
+                  specialties=specialty_list(session), offset=offset, size=size, shown=len(found[:size]),
+                  query=f"specialty={quote(specialty)}&q={quote(q.strip())}")
 
 
 # ---------- patient ----------
 @router.get("/book")
 def book(request: Request, doctor: int = 0, user=Depends(require_permission("book_online")),
          session: Session = Depends(get_session)):
-    docs = find_doctors(session)
-    return render(request, "book.html", doctors=docs, specialties=sorted({d.specialty for d in docs}), chosen=doctor)
+    chosen = session.get(Doctor, doctor) if doctor else None  # /book?doctor=3 opens with that doctor chosen
+    return render(request, "book.html", specialties=specialty_list(session),
+                  initial={"id": chosen.id, "name": chosen.full_name} if chosen else None)
 
 
 @router.get("/appointments")
@@ -196,12 +272,12 @@ def notifications(request: Request, user=Depends(require_permission("use_notific
 
 # ---------- receptionist ----------
 @router.get("/reception")
-def reception(request: Request, day: str = "", linked: str = "", user=Depends(require_permission("view_day_schedule")),
+def reception(request: Request, day: str = "", q: str = "", user=Depends(require_permission("view_day_schedule")),
               session: Session = Depends(get_session)):
     chosen = to_date(day, now().date())
     unread = session.scalar(select(func.count()).where(Notification.user_id == user.id, Notification.is_read.is_(False)))
-    return render(request, "reception.html", day=chosen, rows=appointments_on(session, chosen), unread=unread, linked=linked,
-                  prev_day=chosen - timedelta(days=1), next_day=chosen + timedelta(days=1), doctors=find_doctors(session))
+    return render(request, "reception.html", day=chosen, rows=appointments_on(session, chosen, text=q), unread=unread, q=q.strip(),
+                  prev_day=chosen - timedelta(days=1), next_day=chosen + timedelta(days=1), specialties=specialty_list(session))
 
 
 @router.get("/reception/patient/{patient_id}")
@@ -217,32 +293,6 @@ def patient_page(request: Request, patient_id: int, user=Depends(require_permiss
     return render(request, "reception_patient.html", patient=patient, upcoming=upcoming, history=[a for a in rows if a not in upcoming])
 
 
-@router.get("/reception/link/{patient_id}")
-def link_page(request: Request, patient_id: int, email: str = "", user=Depends(require_permission("manage_patients")),
-              session: Session = Depends(get_session)):
-    """Compare a walk-in record with the accounts that may be the same person, then link them."""
-    walk_in = session.get(Patient, patient_id)
-    if walk_in is None:
-        raise HTTPException(404, "Patient not found")
-    visits = session.scalars(select(Appointment).options(*LOAD).where(Appointment.patient_id == walk_in.id)
-                             .order_by(Appointment.start_at.desc())).unique().all()
-    candidates = []
-    if walk_in.user_id is None:
-        same_person = (or_(func.lower(func.trim(Patient.full_name)) == walk_in.full_name.strip().lower(),
-                           Patient.date_of_birth == walk_in.date_of_birth) if not email else User.email == email.strip().lower())
-        accounts = session.scalars(select(User).join(Patient, Patient.user_id == User.id).options(joinedload(User.patient))
-                                   .where(User.role == "patient", same_person).order_by(User.created_at.desc()).limit(10)).unique()
-        phone = re.sub(r"\D", "", walk_in.phone or "")
-        for account in accounts:
-            p = account.patient
-            theirs = re.sub(r"\D", "", p.phone or "")
-            candidates.append({"user": account, "patient": p, "visits": session.scalar(select(func.count()).where(Appointment.patient_id == p.id)),
-                               "same_name": p.full_name.strip().lower() == walk_in.full_name.strip().lower(),
-                               "same_dob": p.date_of_birth == walk_in.date_of_birth,
-                               "same_phone": (phone == theirs) if phone and theirs else None})
-    return render(request, "reception_link.html", walk_in=walk_in, visits=visits, candidates=candidates, email=email.strip())
-
-
 # ---------- doctor ----------
 @router.get("/doctor")
 def agenda(request: Request, user=Depends(require_permission("view_agenda")), session: Session = Depends(get_session)):
@@ -253,15 +303,19 @@ def agenda(request: Request, user=Depends(require_permission("view_agenda")), se
 
 
 @router.get("/doctor/patients")
-def my_patients(request: Request, q: str = "", user=Depends(require_permission("view_own_patients")),
+def my_patients(request: Request, q: str = "", offset: int = 0, user=Depends(require_permission("view_own_patients")),
                 session: Session = Depends(get_session)):
-    """Only patients who have an appointment with this doctor."""
+    """Only patients who have an appointment with this doctor, the most recently seen first."""
+    size, offset = 25, max(offset, 0)
     query = (select(Patient, func.count(Appointment.id), func.max(Appointment.start_at))
-             .join(Appointment, Appointment.patient_id == Patient.id).where(Appointment.doctor_id == user.doctor.id)
-             .group_by(Patient.id).order_by(Patient.full_name).limit(50))
+             .join(Appointment, Appointment.patient_id == Patient.id).outerjoin(User, Patient.user_id == User.id)
+             .where(Appointment.doctor_id == user.doctor.id).group_by(Patient.id)
+             .order_by(func.max(Appointment.start_at).desc(), Patient.id).limit(size + 1).offset(offset))
     if q.strip():
-        query = query.where(Patient.full_name.icontains(q.strip(), autoescape=True))
-    return render(request, "doctor_patients.html", rows=session.execute(query).all(), q=q.strip())
+        query = query.where(patient_filter(q))
+    rows = session.execute(query).all()
+    return render(request, "doctor_patients.html", rows=rows[:size], more=len(rows) > size, q=q.strip(), offset=offset, size=size,
+                  shown=len(rows[:size]), query=f"q={quote(q.strip())}")
 
 
 @router.get("/doctor/patient/{patient_id}")
@@ -315,21 +369,42 @@ def doctor_schedule(request: Request, user=Depends(require_permission("edit_own_
 
 
 # ---------- admin ----------
+ACCOUNT_ROLES = {"": "Staff (everyone but patients)", "patient": "Patients", "doctor": "Doctors",
+                 "receptionist": "Receptionists", "admin": "Admins"}
+
+
 @router.get("/admin")
-def admin_accounts(request: Request, user=Depends(require_permission("manage_accounts")),
-                   session: Session = Depends(get_session)):
-    users = session.scalars(select(User).order_by(User.role, User.full_name)).all()
-    return render(request, "admin.html", users=users, doctors=find_doctors(session))
+def admin_accounts(request: Request, q: str = "", role: str = "", offset: int = 0,
+                   user=Depends(require_permission("manage_accounts")), session: Session = Depends(get_session)):
+    """Accounts one page at a time. Patients are many, so they are not listed unless asked for."""
+    size, offset, role = 25, max(offset, 0), role if role in ACCOUNT_ROLES else ""
+    query = select(User).order_by(User.role, User.full_name, User.id).limit(size + 1).offset(offset)
+    query = query.where(User.role == role) if role else query.where(User.role != "patient")
+    if q.strip():
+        query = query.where(or_(User.full_name.icontains(q.strip(), autoescape=True), User.email.icontains(q.strip(), autoescape=True)))
+    users = session.scalars(query).all()
+    return render(request, "admin.html", users=users[:size], more=len(users) > size, q=q.strip(), role=role, roles=ACCOUNT_ROLES,
+                  offset=offset, size=size, shown=len(users[:size]), specialties=specialty_list(session),
+                  query=f"q={quote(q.strip())}&role={quote(role)}")
+
+
+@router.get("/admin/doctors")
+def admin_doctors(request: Request, q: str = "", offset: int = 0, user=Depends(require_permission("edit_doctor_profile")),
+                  session: Session = Depends(get_session)):
+    size, offset = 10, max(offset, 0)
+    found = find_doctors(session, q=q, limit=size + 1, offset=offset)
+    return render(request, "admin_doctors.html", doctors=found[:size], more=len(found) > size, q=q.strip(), offset=offset, size=size,
+                  shown=len(found[:size]), specialties=specialty_list(session), query=f"q={quote(q.strip())}")
 
 
 @router.get("/admin/audit")
 def audit_page(request: Request, action: str = "", entity: str = "", date_from: str = "", date_to: str = "",
                offset: int = 0, user=Depends(require_permission("view_audit")), session: Session = Depends(get_session)):
     size, offset = 25, max(offset, 0)
-    rows = audit_entries(session, action, entity, None, to_date(date_from), to_date(date_to), size, offset)
+    rows = audit_entries(session, action, entity, None, to_date(date_from), to_date(date_to), size + 1, offset)
     query = f"action={quote(action)}&entity={quote(entity)}&date_from={quote(date_from)}&date_to={quote(date_to)}"
-    return render(request, "admin_audit.html", rows=rows, action=action, entity=entity, date_from=date_from,
-                  date_to=date_to, offset=offset, size=size, query=query)
+    return render(request, "admin_audit.html", rows=rows[:size], more=len(rows) > size, action=action, entity=entity,
+                  date_from=date_from, date_to=date_to, offset=offset, size=size, shown=len(rows[:size]), query=query)
 
 
 @router.get("/admin/reports")

@@ -48,7 +48,7 @@ def sql(query, *args):
 
 
 class ClinicTest(unittest.TestCase):
-    """Every test starts without appointments, notes, notifications, audit rows and time off."""
+    """Every test starts without appointments, notes, notifications, audit rows, time off, account claims and failed log-ins."""
 
     @classmethod
     def setUpClass(cls):
@@ -60,7 +60,7 @@ class ClinicTest(unittest.TestCase):
         cls.anonymous = TestClient(app, follow_redirects=False)
 
     def setUp(self):
-        sql("TRUNCATE appointments, visit_notes, notifications, audit_log, time_off RESTART IDENTITY CASCADE")
+        sql("TRUNCATE appointments, visit_notes, notifications, audit_log, time_off, account_claims, login_attempts RESTART IDENTITY CASCADE")
 
     # ----- helpers -----
     def new_patient(self, name="Test Patient", born="1990-01-01"):

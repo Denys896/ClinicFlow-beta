@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Set up your account{% endblock %}
+{% block content %}
+<div class="wrap"><div class="auth">
+  <img src="/static/img/care.jpg" alt="A nurse caring for a patient">
+  <div class="form">
+    <h1>Set up your account</h1>
+    <p class="muted">Been to the clinic in person? If you gave us your email at the desk, your record is already here. Ask for a code, then choose a password.</p>
+    {% if demo_mail %}<div class="msg info" role="note">Demo mode: no real email is sent. The message appears in the <a href="/dev/outbox" target="_blank">demo outbox</a>.</div>{% endif %}
+    {% if error %}<div class="msg err" role="alert">{{ error }}</div>{% endif %}
+    {% if notice %}<div class="msg ok" role="status">{{ notice }}</div>{% endif %}
+
+    <form method="post" action="/claim/request">
+      <h2 style="font-size:1.05rem">1. Get a code</h2>
+      <div class="field"><label for="email">Email you gave at the clinic</label><input id="email" name="email" type="email" value="{{ email or '' }}" autocomplete="username" required></div>
+      <div class="actions"><button class="btn secondary" type="submit">Send me a code</button></div>
+    </form>
+
+    <form method="post" action="/claim" style="margin-top:28px">
+      <h2 style="font-size:1.05rem">2. Enter the code and choose a password</h2>
+      <div class="field"><label for="email2">Email</label><input id="email2" name="email" type="email" value="{{ email or '' }}" autocomplete="username" required></div>
+      <div class="row">
+        <div class="field"><label for="code">6-digit code</label><input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></div>
+        <div class="field"><label for="date_of_birth">Date of birth</label><input id="date_of_birth" name="date_of_birth" type="date" value="{{ date_of_birth or '' }}" required></div>
+      </div>
+      <div class="field"><label for="password">New password (at least 8 characters)</label><input id="password" name="password" type="password" autocomplete="new-password" required minlength="8"></div>
+      <div class="actions"><button class="btn" type="submit">Set password and log in</button><a href="/login">Back to log in</a></div>
+    </form>
+  </div>
+</div></div>
+{% endblock %}

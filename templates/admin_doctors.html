@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pager %}
+{% block title %}Doctor profiles{% endblock %}
+{% block content %}
+<div class="wrap">
+  <div class="page-head"><h1>Doctor profiles</h1><p>Edit a doctor's specialty, appointment length and the biography shown on the website. Ten doctors are shown at a time. To add a doctor, create the account on <a href="/admin">Staff and doctors</a>.</p>
+    <form method="get" action="/admin/doctors" class="actions">
+      <input name="q" value="{{ q }}" placeholder="Doctor's name or specialty" aria-label="Search doctors" style="max-width:320px">
+      <button class="btn secondary" type="submit">Search</button>
+      {% if q %}<a href="/admin/doctors">Show all</a>{% endif %}
+    </form></div>
+  <div id="msg" class="msg" role="alert" hidden></div>
+  <datalist id="specialties">{% for s in specialties %}<option value="{{ s }}">{% endfor %}</datalist>
+  {% for d in doctors %}
+  <form class="panel" data-doctor="{{ d.id }}"><h3>{{ d.full_name }}</h3><div class="row">
+    <div class="field"><label>Specialty</label><input name="specialty" list="specialties" value="{{ d.specialty }}" required></div>
+    <div class="field"><label>Appointment length</label><select name="slot_minutes">{% for m in (15, 20, 30, 60) %}<option {{ 'selected' if m == d.slot_minutes }}>{{ m }}</option>{% endfor %}</select></div></div>
+    <div class="field"><label>Biography shown on the website</label><textarea name="bio">{{ d.bio or '' }}</textarea></div>
+    <button class="btn secondary small" type="submit">Save profile</button></form>
+  {% else %}<p class="muted">No doctor matches.</p>{% endfor %}
+  {{ pager("/admin/doctors", query, offset, size, more, shown) }}
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.querySelectorAll("form[data-doctor]").forEach((f) => (f.onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await api(`/api/admin/doctors/${f.dataset.doctor}`, { method: "PATCH", body: { specialty: f.specialty.value, slot_minutes: +f.slot_minutes.value, bio: f.bio.value } });
+    show("#msg", "Profile saved.", "ok");
+  } catch (err) { show("#msg", errText(err)); }
+}));
+</script>
+{% endblock %}

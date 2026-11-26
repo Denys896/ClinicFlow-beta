@@ -1,18 +1,27 @@
 {% extends "base.html" %}
+{% from "_macros.html" import pager %}
 {% block title %}Staff and doctors{% endblock %}
 {% block content %}
 <div class="wrap">
-  <div class="page-head"><h1>Staff and doctors</h1><p>Create doctor and receptionist accounts, deactivate accounts, and edit doctor profiles.</p></div>
+  <div class="page-head"><h1>Staff and doctors</h1><p>Create doctor and receptionist accounts and deactivate accounts. Doctor profiles are on their own page: <a href="/admin/doctors">Doctor profiles</a>.</p></div>
   <div id="msg" class="msg" role="alert" hidden></div>
 
   <h2>Accounts</h2>
+  <form method="get" action="/admin" class="row" style="max-width:860px;align-items:end">
+    <div class="field"><label for="q">Name or email</label><input id="q" name="q" value="{{ q }}" placeholder="Start typing"></div>
+    <div class="field"><label for="role-filter">Show</label>
+      <select id="role-filter" name="role" onchange="this.form.submit()">{% for value, label in roles.items() %}<option value="{{ value }}" {{ 'selected' if value == role }}>{{ label }}</option>{% endfor %}</select></div>
+    <div class="field"><button class="btn" type="submit">Search</button></div>
+  </form>
   <div class="table-wrap"><table><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th></th></tr>
     {% for u in users %}
     <tr><td>{{ u.full_name }}</td><td>{{ u.email }}</td><td style="text-transform:capitalize">{{ u.role }}</td>
       <td>{% if u.is_active %}Active{% else %}<span class="badge cancelled">Deactivated</span>{% endif %}</td>
       <td>{% if u.id != request.state.user.id %}<button class="btn {{ 'danger' if u.is_active else 'secondary' }} small" data-user="{{ u.id }}" data-active="{{ 'false' if u.is_active else 'true' }}">{{ 'Deactivate' if u.is_active else 'Reactivate' }}</button>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted">No account matches.</td></tr>
     {% endfor %}
   </table></div>
+  {{ pager("/admin", query, offset, size, more, shown) }}
 
   <div class="panel" style="margin-top:32px"><h3>Add a staff account</h3>
     <form id="f"><div class="row">
@@ -21,18 +30,10 @@
       <div class="field"><label for="email">Email</label><input id="email" type="email" required></div>
       <div class="field"><label for="pw">Temporary password (8+ characters)</label><input id="pw" type="password" required minlength="8"></div></div>
       <div id="docfields" class="row">
-        <div class="field"><label for="spec">Specialty</label><input id="spec" value="General practice"></div>
+        <div class="field"><label for="spec">Specialty</label><input id="spec" list="specialties" value="General practice"></div>
         <div class="field"><label for="slot">Appointment length</label><select id="slot"><option>15</option><option>20</option><option selected>30</option><option>60</option></select></div></div>
+      <datalist id="specialties">{% for s in specialties %}<option value="{{ s }}">{% endfor %}</datalist>
       <button class="btn" type="submit">Create account</button></form></div>
-
-  <h2 style="margin-top:36px">Doctor profiles</h2>
-  {% for d in doctors %}
-  <form class="panel" data-doctor="{{ d.id }}"><h3>{{ d.full_name }}</h3><div class="row">
-    <div class="field"><label>Specialty</label><input name="specialty" value="{{ d.specialty }}" required></div>
-    <div class="field"><label>Appointment length</label><select name="slot_minutes">{% for m in (15, 20, 30, 60) %}<option {{ 'selected' if m == d.slot_minutes }}>{{ m }}</option>{% endfor %}</select></div></div>
-    <div class="field"><label>Biography shown on the website</label><textarea name="bio">{{ d.bio or '' }}</textarea></div>
-    <button class="btn secondary small" type="submit">Save profile</button></form>
-  {% endfor %}
 </div>
 {% endblock %}
 {% block scripts %}
@@ -50,12 +51,5 @@ $("#f").onsubmit = async (e) => {
   try { await api("/api/admin/users", { method: "POST", body }); location.reload(); }
   catch (err) { show("#msg", errText(err)); }
 };
-document.querySelectorAll("form[data-doctor]").forEach((f) => (f.onsubmit = async (e) => {
-  e.preventDefault();
-  try {
-    await api(`/api/admin/doctors/${f.dataset.doctor}`, { method: "PATCH", body: { specialty: f.specialty.value, slot_minutes: +f.slot_minutes.value, bio: f.bio.value } });
-    show("#msg", "Profile saved.", "ok");
-  } catch (err) { show("#msg", errText(err)); }
-}));
 </script>
 {% endblock %}

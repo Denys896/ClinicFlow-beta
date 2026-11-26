@@ -30,191 +30,6 @@ class DuplicatePatientTests(ClinicTest):
             self.assertEqual(r.status_code, 201)
 
 
-class LinkAccountTests(ClinicTest):
-    def setUp(self):
-        super().setUp()
-        self.name = f"Link Me {uuid.uuid4().hex[:6]}"  # patients are not cleared between tests, so every test has its own person
-
-    def walk_in_with_visit(self, name=None, born="1985-05-05", doctor_name="smith", index=0):
-        name = name or self.name
-        doctor = self.doctor_id(doctor_name)
-        r = self.book(self.reception, doctor, self.free_slot(self.reception, doctor, index=index),
-                      walk_in={"full_name": name, "date_of_birth": born, "phone": "+380 11 111 11 11"})
-        self.assertEqual(r.status_code, 201, r.text)
-        return r.json()["patient_id"], r.json()["id"]
-
-    def link(self, walk_in_id, email, client=None, **flags):
-        body = {"email": email, "identity_checked": True, "email_confirmed": True, **flags}
-        return (client or self.reception).post(f"/api/patients/{walk_in_id}/link-account", json=body)
-
-    def test_registering_later_creates_a_second_record_that_reception_can_merge(self):
-        walk_in_id, appointment = self.walk_in_with_visit()
-        account = self.new_patient(self.name, born="1985-05-05")
-        self.assertEqual(account.get("/api/appointments").json(), [])  # the account does not see the walk-in visit yet
-        found = self.reception.get("/api/patients", params={"q": self.name}).json()
-        self.assertEqual(sorted(p["has_account"] for p in found), [False, True])
-
-        r = self.link(walk_in_id, account.email)
-        self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual([a["id"] for a in account.get("/api/appointments").json()], [appointment])  # visit is on the account now
-        self.assertEqual(sql("SELECT count(*) FROM patients WHERE id=%s", walk_in_id)[0][0], 0)       # no duplicate left
-        self.assertEqual(len(self.reception.get("/api/patients", params={"q": self.name}).json()), 1)
-        self.assertIn("link_patient", [a["action"] for a in self.admin.get("/api/admin/audit").json()])
-        self.assertEqual(sql("SELECT phone FROM patients WHERE id=%s", r.json()["id"])[0][0], "+380501112233")  # the account keeps its own phone
-
-    def test_visit_notes_follow_the_visits(self):
-        name = f"Note Holder {uuid.uuid4().hex[:6]}"
-        walk_in_id, appointment = self.walk_in_with_visit(name, "1970-01-01")
-        self.start_soon(appointment)
-        self.reception.post(f"/api/appointments/{appointment}/check-in")
-        self.smith.post(f"/api/appointments/{appointment}/complete", json={"diagnosis": "Checked and fine"})
-        account = self.new_patient(name, born="1970-01-01")
-        self.assertEqual(self.link(walk_in_id, account.email).status_code, 200)
-        self.assertEqual(account.get(f"/api/appointments/{appointment}/note").json()["diagnosis"], "Checked and fine")
-
-    def test_a_different_birth_date_is_refused_so_two_people_are_never_merged(self):
-        walk_in_id, _ = self.walk_in_with_visit()
-        stranger = self.new_patient(self.name, born="1999-09-09")
-        r = self.link(walk_in_id, stranger.email)
-        self.assertEqual(r.status_code, 409)
-        self.assertIn("date of birth", r.json()["detail"])
-        self.assertEqual(sql("SELECT count(*) FROM patients WHERE id=%s", walk_in_id)[0][0], 1)
-
-    def test_unknown_email_staff_email_and_already_linked_patients_are_refused(self):
-        walk_in_id, _ = self.walk_in_with_visit()
-        self.assertEqual(self.link(walk_in_id, "nobody@example.com").status_code, 404)
-        self.assertEqual(self.link(walk_in_id, "dr.smith@riverside-clinic.com").status_code, 404)  # not a patient account
-        maria = sql("SELECT id FROM patients WHERE full_name='Maria Kovalenko'")[0][0]
-        self.assertEqual(self.link(maria, "john@example.com").status_code, 409)                    # already has an account
-        self.assertEqual(self.link(99999, "john@example.com").status_code, 404)
-
-    def test_an_overlapping_appointment_stops_the_merge_and_changes_nothing(self):
-        walk_in_id, walk_in_appointment = self.walk_in_with_visit(doctor_name="smith", index=2)
-        account = self.new_patient(self.name, born="1985-05-05")
-        reed = self.doctor_id("reed")
-        start = sql("SELECT start_at FROM appointments WHERE id=%s", walk_in_appointment)[0][0].isoformat()
-        self.assertEqual(self.book(account, reed, start).status_code, 201)  # the account is busy at the same time
-        r = self.link(walk_in_id, account.email)
-        self.assertEqual(r.status_code, 409)
-        self.assertIn("overlaps", r.json()["detail"])
-        self.assertEqual(sql("SELECT patient_id FROM appointments WHERE id=%s", walk_in_appointment)[0][0], walk_in_id)
-        self.assertEqual(sql("SELECT count(*) FROM patients WHERE id=%s", walk_in_id)[0][0], 1)
-
-    def test_both_confirmations_are_required_and_are_written_to_the_audit_log(self):
-        walk_in_id, _ = self.walk_in_with_visit()
-        account = self.new_patient(self.name, born="1985-05-05")
-        for flags in ({"identity_checked": False}, {"email_confirmed": False}, {"identity_checked": False, "email_confirmed": False}):
-            self.assertEqual(self.link(walk_in_id, account.email, **flags).status_code, 422, flags)
-        self.assertEqual(self.reception.post(f"/api/patients/{walk_in_id}/link-account", json={"email": account.email}).status_code, 422)
-        self.assertEqual(sql("SELECT count(*) FROM patients WHERE id=%s", walk_in_id)[0][0], 1)  # nothing happened
-        self.assertEqual(self.link(walk_in_id, account.email).status_code, 200)
-        entry = next(a for a in self.admin.get("/api/admin/audit", params={"action": "link_patient"}).json())
-        self.assertEqual((entry["details"]["identity_checked"], entry["details"]["email_confirmed"], entry["details"]["same_name"]),
-                         (True, True, True))
-
-    def test_only_reception_may_link(self):
-        walk_in_id, _ = self.walk_in_with_visit()
-        account = self.new_patient(self.name, born="1985-05-05")
-        for who in (account, self.smith, self.admin, self.anonymous):
-            self.assertIn(self.link(walk_in_id, account.email, who).status_code, (401, 403))
-        self.assertEqual(sql("SELECT count(*) FROM patients WHERE id=%s", walk_in_id)[0][0], 1)
-
-    def test_a_different_name_is_allowed_but_flagged_in_the_audit_log(self):
-        walk_in_id, _ = self.walk_in_with_visit()
-        account = self.new_patient(self.name + " Smith", born="1985-05-05")  # e.g. a changed surname
-        self.assertEqual(self.link(walk_in_id, account.email).status_code, 200)
-        self.assertFalse(self.admin.get("/api/admin/audit", params={"action": "link_patient"}).json()[0]["details"]["same_name"])
-
-
-class LinkPageTests(ClinicTest):
-    """The page where reception compares a walk-in record with the accounts that may be the same person."""
-
-    def setUp(self):
-        super().setUp()
-        self.name = f"Compare Me {uuid.uuid4().hex[:6]}"
-        r = self.reception.post("/api/patients", json={"full_name": self.name, "date_of_birth": "1986-06-06", "phone": "0501112233"})
-        self.walk_in_id = r.json()["id"]
-
-    def page(self, client=None, **params):
-        return (client or self.reception).get(f"/reception/link/{self.walk_in_id}", params=params)
-
-    def test_page_shows_both_records_side_by_side_with_the_match(self):
-        account = self.new_patient(self.name, born="1986-06-06")
-        html = self.page().text
-        self.assertEqual(self.page().status_code, 200)
-        self.assertIn("Walk-in record", html)
-        self.assertIn(account.email, html)
-        self.assertIn("+380 50 111 22 33", html)                 # the walk-in's phone, readable
-        self.assertIn("Link these two records", html)
-        self.assertIn("This cannot be undone", html)
-        self.assertIn("I checked the person", html)               # the two confirmations are on the page
-        self.assertIn("told me that", html)
-
-    def test_a_different_date_of_birth_is_shown_and_cannot_be_linked(self):
-        account = self.new_patient(self.name, born="1999-09-09")
-        html = self.page().text
-        self.assertIn(account.email, html)
-        self.assertIn("cannot be linked", html)
-        self.assertNotIn("Link these two records", html)
-
-    def test_unrelated_accounts_are_not_suggested_but_can_be_found_by_email(self):
-        other = self.new_patient("Somebody Else", born="1950-01-01")
-        self.assertNotIn(other.email, self.page().text)
-        found = self.page(email=other.email).text
-        self.assertIn(other.email, found)
-        self.assertIn("Account found by email", found)
-        self.assertIn("There is no patient account with that email", self.page(email="nobody@example.com").text)
-
-    def test_a_patient_with_an_account_has_nothing_to_link(self):
-        maria = sql("SELECT id FROM patients WHERE full_name='Maria Kovalenko'")[0][0]
-        self.assertIn("already has an account", self.reception.get(f"/reception/link/{maria}").text)
-
-    def test_unknown_patient_and_other_roles(self):
-        self.assertEqual(self.reception.get("/reception/link/99999").status_code, 404)
-        for who in (self.new_patient(), self.smith, self.admin):
-            self.assertEqual(self.page(who).status_code, 403)
-        r = self.anonymous.get(f"/reception/link/{self.walk_in_id}")
-        self.assertEqual((r.status_code, r.headers["location"]), (303, f"/login?next=/reception/link/{self.walk_in_id}"))
-
-    def test_the_schedule_shows_a_message_after_linking(self):
-        self.assertIn("is now linked to the account", self.reception.get("/reception", params={"linked": "Anna Test"}).text)
-        self.assertNotIn("is now linked", self.reception.get("/reception").text)
-
-
-class RegistrationNoticeTests(ClinicTest):
-    def setUp(self):
-        super().setUp()
-        self.name = f"Same Name {uuid.uuid4().hex[:6]}"
-
-    def notices(self):
-        return [n["message"] for n in self.reception.get("/api/notifications").json() if self.name in n["message"]]
-
-    def test_reception_is_told_when_an_account_has_the_name_of_a_walk_in(self):
-        self.reception.post("/api/patients", json={"full_name": self.name, "date_of_birth": "1982-02-02", "phone": "0501112233"})
-        self.new_patient(self.name, born="1982-02-02")
-        (message,) = self.notices()
-        self.assertIn("same name as the walk-in patient", message)
-        self.assertIn("date of birth is the same too", message)
-        self.assertIn("unread notification", self.reception.get("/reception").text)
-        note = next(n for n in self.reception.get("/api/notifications").json() if self.name in n["message"])
-        self.assertRegex(note["link"], r"^/reception/link/\d+$")                # the notice opens the comparison page
-        self.assertIn(f'href="{note["link"]}"', self.reception.get("/notifications").text)  # with an Open button
-        self.assertEqual(self.reception.get(note["link"]).status_code, 200)
-        self.assertEqual([n for n in self.smith.get("/api/notifications").json() if self.name in n["message"]], [])  # only reception is told
-
-    def test_a_different_birth_date_is_mentioned_in_the_notice(self):
-        self.reception.post("/api/patients", json={"full_name": self.name, "date_of_birth": "1982-02-02", "phone": "0501112233"})
-        self.new_patient(self.name.upper(), born="1990-09-09")  # capitals do not matter
-        (message,) = self.notices()
-        self.assertIn("date of birth is different", message)
-
-    def test_no_notice_without_a_walk_in_of_that_name_or_for_a_linked_patient(self):
-        self.new_patient(self.name)                    # nobody else has this name
-        self.new_patient("Maria Kovalenko")            # exists, but already has an account
-        self.assertEqual(self.notices(), [])
-        self.assertEqual([n for n in self.reception.get("/api/notifications").json() if "Maria Kovalenko" in n["message"]], [])
-
-
 class PatientBookingsPageTests(ClinicTest):
     """Reception can look at every booking of one patient (but never at visit notes)."""
 
@@ -238,13 +53,13 @@ class PatientBookingsPageTests(ClinicTest):
         self.assertNotIn(f'data-post="/api/appointments/{cancelled}/cancel"', html)  # but not one that is already cancelled
         self.assertNotIn("TopSecretDiagnosis", html)                               # notes stay private
 
-    def test_walk_in_page_offers_the_comparison_and_other_roles_are_refused(self):
+    def test_page_of_a_patient_without_an_account_offers_to_add_an_email(self):
         name = f"Walk Page {uuid.uuid4().hex[:6]}"
         pid = self.reception.post("/api/patients", json={"full_name": name, "date_of_birth": "1979-09-09", "phone": "0501112233"}).json()["id"]
         html = self.reception.get(f"/reception/patient/{pid}").text
-        self.assertIn("Walk-in only, no account", html)
-        self.assertIsNone(sql("SELECT user_id FROM patients WHERE id=%s", pid)[0][0])  # a walk-in has no account in the database
-        self.assertIn(f"/reception/link/{pid}", html)
+        self.assertIn("No online account", html)
+        self.assertIn('id="email-form"', html)
+        self.assertIsNone(sql("SELECT user_id FROM patients WHERE id=%s", pid)[0][0])  # no email, so no account in the database
         self.assertIn("No upcoming appointments.", html)
         self.assertEqual(self.reception.get("/reception/patient/99999").status_code, 404)
         for who in (self.new_patient(), self.smith, self.admin):

@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Demo outbox{% endblock %}
+{% block content %}
+<div class="wrap">
+  <div class="page-head"><h1>Demo outbox</h1><p>The emails the app would have sent, newest first. Demo mode only: with a real mail server (<code>MAIL_BACKEND=smtp</code>) this page does not exist and the messages go to the person's inbox.</p></div>
+  {% for m in messages %}
+  <div class="panel" style="margin-bottom:16px">
+    <p class="small muted" style="margin:0 0 6px">{{ m.sent_at | clinic_dt }} &middot; To: <strong>{{ m.to }}</strong></p>
+    <h3 style="margin:0 0 8px">{{ m.subject }}</h3>
+    <pre style="white-space:pre-wrap;font:inherit;margin:0">{{ m.body }}</pre>
+  </div>
+  {% else %}<p class="muted">No messages yet.</p>{% endfor %}
+</div>
+{% endblock %}

@@ -1,5 +1,13 @@
 {% macro badge(status) %}<span class="badge {{ status }}">{{ status | status_label }}</span>{% endmacro %}
 
+{# Previous / Next links for a list shown one page at a time; `more` says that another page exists #}
+{% macro pager(path, query, offset, size, more, shown) %}
+<div class="actions" style="margin-top:16px">
+  {% if offset > 0 %}<a class="btn secondary small" href="{{ path }}?{{ query }}&offset={{ [offset - size, 0] | max }}">Previous</a>{% endif %}
+  {% if more %}<a class="btn secondary small" href="{{ path }}?{{ query }}&offset={{ offset + size }}">Next</a>{% endif %}
+  {% if shown %}<span class="muted small">Showing {{ offset + 1 }} to {{ offset + shown }}</span>{% endif %}
+</div>{% endmacro %}
+
 {# data-* attributes the reschedule dialog reads (see openReschedule in app.js) #}
 {% macro move_button(a) %}<button class="btn secondary small" data-move="{{ a.id }}" data-doctor-id="{{ a.doctor_id }}"
   data-doctor="{{ a.doctor.full_name }}" data-patient="{{ a.patient.full_name }}" data-start="{{ a.start_at.isoformat() }}">Move</button>{% endmacro %}

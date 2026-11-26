@@ -19,11 +19,12 @@ class User(Base):
     __table_args__ = (
         CheckConstraint("role IN ('patient','receptionist','doctor','admin')", name="users_role_check"),
         UniqueConstraint("id", "role", name="users_id_role_key"),  # lets profiles point at (id, role)
+        CheckConstraint("password_hash IS NOT NULL OR role = 'patient'", name="users_password_check"),  # only a patient may wait for a password
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(String(255), unique=True)
-    password_hash: Mapped[str] = mapped_column(Text)  # scrypt$salt$digest, never the password
+    password_hash: Mapped[str | None] = mapped_column(Text)  # scrypt$salt$digest; empty until a patient registered at the desk sets one
     full_name: Mapped[str] = mapped_column(String(200))
     role: Mapped[str] = mapped_column(String(20), server_default="patient")  # the database gives the lowest role
     is_active: Mapped[bool] = mapped_column(Boolean, server_default="true")
@@ -47,8 +48,36 @@ class LoginSession(Base):
     user: Mapped[User] = relationship(back_populates="sessions")
 
 
+class LoginAttempt(Base):
+    """One failed log-in or claim try, kept for a few minutes so that guessing can be slowed down (app/throttle.py)."""
+    __tablename__ = "login_attempts"
+    __table_args__ = (
+        CheckConstraint("kind IN ('login','claim')", name="login_attempts_kind_check"),
+        Index("ix_login_attempts_lookup", "kind", "ip", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    ip: Mapped[str] = mapped_column(String(45))
+    email: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AccountClaim(Base):
+    """A one-time code, sent by email, with which a patient registered at the desk sets their own password."""
+    __tablename__ = "account_claims"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    code_hash: Mapped[str] = mapped_column(Text)  # hashed like a password, never the code itself
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(server_default="0", default=0)  # wrong tries so far
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Patient(Base):
-    """The person who is treated. user_id is empty for a walk-in who has no account."""
+    """The person who is treated. user_id is empty for a walk-in who gave no email."""
     __tablename__ = "patients"
     __table_args__ = (
         CheckConstraint("user_role = 'patient'", name="patients_user_role_check"),
@@ -171,7 +200,6 @@ class Notification(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     message: Mapped[str] = mapped_column(Text)
-    link: Mapped[str | None] = mapped_column(String(300))  # a page of this site that the message is about
     is_read: Mapped[bool] = mapped_column(Boolean, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

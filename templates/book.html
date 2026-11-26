@@ -5,14 +5,7 @@
   <div class="page-head"><h1>Book an appointment</h1><p>Choose a doctor, a date and one of the free times. Times already taken are not shown.</p></div>
   <div id="msg" class="msg" role="alert" hidden></div>
   <div class="panel"><h3>1. Doctor</h3>
-    <div class="field" style="max-width:320px"><label for="spec">Specialty</label>
-      <select id="spec"><option value="">All specialties</option>{% for s in specialties %}<option>{{ s }}</option>{% endfor %}</select></div>
-    <div class="doctor-pick">
-      {% for d in doctors %}
-      <label data-spec="{{ d.specialty }}"><input type="radio" name="doc" value="{{ d.id }}" data-name="{{ d.full_name }}" {{ 'checked' if d.id == chosen }}>
-        {% if d.photo %}<img src="{{ d.photo }}" alt="">{% else %}<span class="avatar"></span>{% endif %}<span><strong>{{ d.full_name }}</strong><span class="muted small">{{ d.specialty }}, {{ d.slot_minutes }} min</span></span></label>
-      {% endfor %}
-    </div></div>
+    <div id="doctors" data-specialties="{{ specialties | tojson | forceescape }}"></div></div>
   <div class="panel"><h3>2. Date and time</h3>
     <div class="field" style="max-width:240px"><label for="day">Date (up to 30 days ahead)</label><input id="day" type="date"></div>
     <div id="slots"></div></div>
@@ -24,34 +17,24 @@
 {% endblock %}
 {% block scripts %}
 <script>
-const radios = () => [...document.querySelectorAll("input[name=doc]")];
-const chosenDoctor = () => radios().find((r) => r.checked);
+const chosen = () => doctors.value;
 function summary(v) {
-  const d = chosenDoctor();
-  $("#summary").textContent = v && d ? `${d.dataset.name}, ${fmtDateTime(v)}` : "No time selected yet.";
+  $("#summary").textContent = v && chosen() ? `${chosen().name}, ${fmtDateTime(v)}` : "No time selected yet.";
   $("#go").disabled = !v;
 }
 const picker = slotPicker($("#slots"), summary);
 function reload() {
-  if (chosenDoctor()) return picker.load(chosenDoctor().value, $("#day").value);
+  if (chosen()) return picker.load(chosen().id, $("#day").value);
   $("#slots").innerHTML = `<p class="muted">Choose a doctor to see free times.</p>`; summary(null);
 }
+const doctors = doctorPicker($("#doctors"), { initial: {{ initial | tojson }}, onChange: reload });
 
 $("#day").min = todayISO(); $("#day").max = todayISO(30); $("#day").value = todayISO(1);
-$("#spec").onchange = () => {
-  radios().forEach((r) => {
-    const hide = $("#spec").value !== "" && r.closest("label").dataset.spec !== $("#spec").value;
-    r.closest("label").hidden = hide;
-    if (hide) r.checked = false;  // a doctor that is filtered out is no longer chosen; no other one is chosen for you
-  });
-  reload();
-};
-radios().forEach((r) => (r.onchange = reload));
 $("#day").onchange = reload;
 $("#go").onclick = async () => {
   hide("#msg");
   try {
-    await api("/api/appointments", { method: "POST", body: { doctor_id: +chosenDoctor().value, start_at: picker.value, reason: $("#reason").value.trim() || null } });
+    await api("/api/appointments", { method: "POST", body: { doctor_id: chosen().id, start_at: picker.value, reason: $("#reason").value.trim() || null } });
     location.href = "/appointments?booked=1";
   } catch (e) { show("#msg", errText(e)); reload(); }
 };

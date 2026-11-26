@@ -12,7 +12,8 @@ from ..deps import require_permission
 from ..models import Appointment, Patient, VisitNote
 from ..permissions import can_access
 from ..services import (LOAD, appointment_out, audit, change_status, check_day_in_window, fmt,
-                        free_slots, load_appointment, lock_doctor, notify, now, past_date, reject_duplicate_patient, required_phone)
+                        free_slots, load_appointment, lock_doctor, new_walk_in, notify, now)
+from .people import PatientIn
 
 router = APIRouter(prefix="/api/appointments", tags=["appointments"])
 
@@ -21,25 +22,12 @@ def aware(v: datetime):
     return v.replace(tzinfo=TZ) if v.tzinfo is None else v
 
 
-class WalkIn(BaseModel):
-    full_name: str = Field(min_length=2, max_length=200)
-    date_of_birth: date
-    phone: str = Field(max_length=30)
-
-    @field_validator("date_of_birth")
-    @classmethod
-    def dob(cls, v):
-        return past_date(v)
-
-    _phone = field_validator("phone")(required_phone)
-
-
 class BookIn(BaseModel):
     doctor_id: int
     start_at: datetime
     reason: str | None = Field(None, max_length=300)
     patient_id: int | None = None      # receptionist only
-    walk_in: WalkIn | None = None      # receptionist only
+    walk_in: PatientIn | None = None   # receptionist only: a new patient registered while booking
 
     @field_validator("start_at")
     @classmethod
@@ -111,10 +99,7 @@ def book(b: BookIn, user=Depends(require_permission("book_appointment")), sessio
         if patient is None:
             raise HTTPException(404, "Patient not found")
     elif b.walk_in:
-        reject_duplicate_patient(session, b.walk_in.full_name, b.walk_in.date_of_birth)
-        patient = Patient(**b.walk_in.model_dump())
-        session.add(patient)
-        session.flush()
+        patient = new_walk_in(session, **b.walk_in.model_dump())
     else:
         raise HTTPException(422, "Send patient_id or walk_in")
     doctor = lock_doctor(session, b.doctor_id)

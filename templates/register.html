@@ -6,7 +6,8 @@
   <div class="form">
     <h1>Create a patient account</h1>
     <p class="muted">With an account you can book, move and cancel appointments and read your visit history.</p>
-    {% if error %}<div class="msg err" role="alert">{{ error }}</div>{% endif %}
+    {% if error %}<div class="msg err" role="alert">{{ error }}
+      {% if claim_hint %}<br><a class="small" href="/claim?email={{ email | urlencode }}">Been to the clinic in person? Set up your account with a code.</a>{% endif %}</div>{% endif %}
     <form method="post" action="/register">
       <div class="field"><label for="full_name">Full name</label><input id="full_name" name="full_name" value="{{ full_name or '' }}" autocomplete="name" required minlength="2"></div>
       <div class="row">
