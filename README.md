@@ -114,37 +114,6 @@ The JSON API is under `/api` and uses the same session cookie. Status codes: 201
 | PATCH /api/admin/doctors/{id} | `edit_doctor_profile` | doctor profile |
 | GET /api/admin/audit, /api/admin/reports/doctors | `view_audit`, `view_reports` | audit log (filters, paging), report |
 
-## Security review
-
-Checked by reading all the code, by `pip-audit` on the dependencies, by tests, and by trying the pages in a browser.
-
-**Found and fixed**
-
-| Finding | Fix |
-|---|---|
-| 34 known vulnerabilities in Jinja2 3.1.4, python-multipart 0.0.12 and Starlette 0.38 (pulled in by FastAPI 0.115), including the form parser the log-in page uses | Upgraded and pinned (FastAPI 0.165, Starlette 1.10, python-multipart 0.0.34, Jinja2 3.1.6); `pip-audit` now reports none. CI has an audit job and Dependabot proposes updates weekly |
-| Passwords and claim codes could be guessed without limit | Rate limiting, see above |
-| `next=/\evil.example` passed the redirect check, and browsers read it as another site | `safe_next` refuses backslashes and control characters |
-| No protective headers: clickjacking, content sniffing, and medical pages kept in the browser cache (visible with Back after log-out) | Every answer carries `X-Frame-Options: DENY`, `X-Content-Type-Options`, `Referrer-Policy`, a Content-Security-Policy (everything from this site only, no framing, forms only to this site) and, outside `/static`, `Cache-Control: no-store` |
-| Cross-site protection relied on `SameSite=Lax` alone | A change (POST, PUT, PATCH, DELETE) whose `Origin` header is another site is refused with 403 |
-| A log-in with a megabyte-long password made scrypt run for a long time | Password 128, email 255 characters, claim code 6 digits checked before hashing, and requests over 1 MB are refused (413) |
-| The development database port was open to the whole network | `docker-compose.yml` binds it to `127.0.0.1` (recreate the container with `docker compose up -d`) |
-| The workflow token had default rights, and nothing watched dependencies | `permissions: contents: read`, an audit job, `.github/dependabot.yml` |
-| The API documentation was always public | `ENABLE_DOCS=0` switches it off |
-
-**Checked and found fine:** SQL injection (the ORM binds every value, search text is escaped, `%` and `_` are plain characters); cross-site scripting (Jinja escapes by default, and every `innerHTML` in the scripts goes through `esc()`); access to other people's rows (ownership checks, tested for every role, and a sweep test that every route refuses a visitor without a log-in and that no role below admin reaches an admin route); mass assignment (explicit request models, a staff account can only be a doctor or receptionist); session fixation (a new random token at every log-in); timing and messages at log-in and claim (one answer, a dummy hash); error pages (no stack traces, database errors become 409 or 422); odd input such as huge numbers or wrong types (a test checks that it is never a 500); secrets in the repository (none; only the demo password and the local database password).
-
-**Open, and why**
-
-| Item | State |
-|---|---|
-| Session tokens are stored as they are in `login_sessions` (the course design) | A database leak would expose live sessions for up to 8 hours. Storing a hash of the token (SHA-256) is the usual fix |
-| scrypt cost N=2**14 | Below what is recommended today (2**17). The cost is not stored in the hash string, so raising it means a new format |
-| The Content-Security-Policy allows inline scripts and styles | The pages use inline code. A strict policy needs it moved into files |
-| Registration says "This email is already used", and has no rate limit or CAPTCHA | The message is what lets a patient find the claim link; account spam is possible |
-| No password change or "forgot password" | The claim flow's emailed code could be reused for it |
-| Failed log-ins are kept for 15 minutes only and are not in the audit log; no multi-factor sign-in | Not built |
-
 ## Data model
 
 ![ER diagram](docs/er_diagram.png)
