@@ -42,7 +42,7 @@ Everything here is fictional and for testing only. The demo data creates these a
 - **GitHub Actions** starts its own PostgreSQL with the same user, password and database names. They exist only for the length of the run.
 - There are no API keys, tokens, mail-server logins or other secrets: the mail backend is the demo outbox, and the session cookie is a random token created at log-in.
 
-Tests (real PostgreSQL; a separate `clinicflow_test` database is created and built by Alembic): `.venv\Scripts\python -m unittest discover -s tests` (159 tests).
+Tests (real PostgreSQL; a separate `clinicflow_test` database is created and built by Alembic): `.venv\Scripts\python -m unittest discover -s tests` (161 tests).
 Do not run the tests with `DATABASE_URL` pointing at data you want to keep: the tests set their own database, but the test database is dropped and recreated each run.
 Reset the development database: `docker compose down -v`, then run the steps above again. Check that models and database agree: `alembic check`.
 
@@ -178,6 +178,8 @@ Rules that make this safe (all on the server, all tested):
 - Logging in to an unclaimed account gives the usual "Wrong email or password" and takes the same time (the dummy hash). The database refuses a missing password for doctors, receptionists and admins.
 - No second record is ever created for a patient with an email: the email is unique, and a patient with the same name and date of birth is refused at the desk. A patient without an email (a child, an older person) stays a record without an account until reception adds one. The only way left to get two records is such a person registering online on their own with a different email.
 
+**Audit:** registering a patient at the desk is written to the audit log as `create_walk_in` (with whether an email was given and who did it), whether reception uses the patient form or books with a new patient. The entry is written in the same transaction as the patient, so a refused booking leaves neither.
+
 **Why this replaced merging:** the old design created a second record, then asked reception to compare the two, tick two boxes and merge them, which deleted a record and relied on a person looking at an ID. Now the patient proves they own the email (the code) and are the patient (the date of birth), and nothing is deleted.
 
 **Email in the demo:** the app sends email through one function, `send_email` (`app/mail.py`), and `MAIL_BACKEND` names where a message goes. There is one backend, `outbox` (the default): the message is kept in memory (the last 50) and shown at `/dev/outbox`, which the claim page links to while the demo backend is active. That page exists only for that backend and answers 404 for any other. The code, its hash, expiry and try limit are the same whatever the backend is.
@@ -278,7 +280,7 @@ Verified by tests: simultaneous bookings of one slot (exactly one wins), booking
 
 ## Automated tests, CI and end-to-end
 
-`tests/` holds 159 `unittest` tests that drive the real application (FastAPI test client, one client per user, because each keeps its own cookie) against a real PostgreSQL database built by Alembic: password hashing and the permission table, login, logout, expiry and deactivation, registration, every role's pages and 403 pages, booking rules, the concurrency tests, the state machine, note privacy, rules the database enforces on raw SQL, and the security tests (rate limiting, redirects, headers, cross-site requests, a sweep that every route asks for a login).
+`tests/` holds 161 `unittest` tests that drive the real application (FastAPI test client, one client per user, because each keeps its own cookie) against a real PostgreSQL database built by Alembic: password hashing and the permission table, login, logout, expiry and deactivation, registration, every role's pages and 403 pages, booking rules, the concurrency tests, the state machine, note privacy, rules the database enforces on raw SQL, and the security tests (rate limiting, redirects, headers, cross-site requests, a sweep that every route asks for a login).
 There is **no browser end-to-end suite**; the pages were checked by hand in a browser. `.github/workflows/ci.yml` starts PostgreSQL, runs `alembic upgrade head` and `alembic check`, then the tests, on every push.
 
 ## Contribution

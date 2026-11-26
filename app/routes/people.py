@@ -51,9 +51,7 @@ def search_patients(q: str = "", limit: int = Query(10, ge=1, le=50), offset: in
 def create_walk_in(p: PatientIn, user=Depends(require_permission("manage_patients")),
                    session: Session = Depends(get_session)):
     """FR15: register a patient at the desk."""
-    patient = new_walk_in(session, **p.model_dump())
-    audit(session, user, "create_walk_in", "patient", patient.id, with_email=bool(p.email))
-    return patient_out(patient)
+    return patient_out(new_walk_in(session, user, **p.model_dump()))
 
 
 class EmailIn(BaseModel):

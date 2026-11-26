@@ -99,7 +99,7 @@ def book(b: BookIn, user=Depends(require_permission("book_appointment")), sessio
         if patient is None:
             raise HTTPException(404, "Patient not found")
     elif b.walk_in:
-        patient = new_walk_in(session, **b.walk_in.model_dump())
+        patient = new_walk_in(session, user, **b.walk_in.model_dump())
     else:
         raise HTTPException(422, "Send patient_id or walk_in")
     doctor = lock_doctor(session, b.doctor_id)

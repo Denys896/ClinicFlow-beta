@@ -131,5 +131,37 @@ class PhoneTests(ClinicTest):
         self.assertIn("+380 50 111 22 33", self.reception.get(f"/reception?day={day}").text)
 
 
+class RegistrationAuditTests(ClinicTest):
+    """Whoever registers a patient at the desk, the audit log says who did it and for whom."""
+
+    def entries(self):
+        return self.admin.get("/api/admin/audit", params={"action": "create_walk_in"}).json()
+
+    def test_both_ways_of_registering_a_patient_leave_an_audit_entry(self):
+        tag = uuid.uuid4().hex[:6]
+        form = self.reception.post("/api/patients", json={"full_name": f"Audit Form {tag}", "date_of_birth": "1980-01-01", "phone": "0501112233"})
+        doctor = self.doctor_id("smith")
+        booked = self.book(self.reception, doctor, self.free_slot(self.reception, doctor), walk_in={
+            "full_name": f"Audit Booking {tag}", "date_of_birth": "1981-02-02", "phone": "0501112233", "email": f"audit{tag}@example.com"})
+        self.assertEqual((form.status_code, booked.status_code), (201, 201))
+        by_patient = {e["entity_id"]: e for e in self.entries()}
+        self.assertEqual(len(by_patient), 2)
+        self.assertEqual(by_patient[form.json()["id"]]["details"], {"with_email": False})
+        self.assertEqual(by_patient[booked.json()["patient_id"]]["details"], {"with_email": True})
+        self.assertEqual({e["actor"] for e in by_patient.values()}, {"reception@riverside-clinic.com"})
+
+    def test_a_registration_that_is_refused_leaves_neither_a_patient_nor_an_entry(self):
+        tag = uuid.uuid4().hex[:6]
+        doctor = self.doctor_id("smith")
+        slot = self.free_slot(self.reception, doctor)
+        first = {"full_name": f"Audit First {tag}", "date_of_birth": "1982-03-03", "phone": "0501112233"}
+        second = {"full_name": f"Audit Second {tag}", "date_of_birth": "1983-04-04", "phone": "0501112233"}
+        self.assertEqual(self.book(self.reception, doctor, slot, walk_in=first).status_code, 201)
+        self.assertEqual(self.book(self.reception, doctor, slot, walk_in=second).status_code, 409)  # the slot is taken
+        self.assertEqual(self.reception.post("/api/patients", json=first).status_code, 409)         # a duplicate
+        self.assertEqual(sql("SELECT count(*) FROM patients WHERE full_name=%s", second["full_name"])[0][0], 0)  # rolled back
+        self.assertEqual(len(self.entries()), 1)  # only the first registration
+
+
 if __name__ == "__main__":
     unittest.main()

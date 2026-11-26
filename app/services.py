@@ -193,14 +193,16 @@ def invite(session: Session, patient: Patient, email: str):
     session.flush()
 
 
-def new_walk_in(session: Session, full_name, date_of_birth, phone, email=None) -> Patient:
-    """A patient registered at the desk. With an email the patient also gets an account to claim later."""
+def new_walk_in(session: Session, actor, full_name, date_of_birth, phone, email=None) -> Patient:
+    """A patient registered at the desk by `actor`. With an email the patient also gets an account to claim later.
+    The audit entry is written here, so every way of registering a patient leaves one."""
     reject_duplicate_patient(session, full_name, date_of_birth)
     patient = Patient(full_name=full_name, date_of_birth=date_of_birth, phone=phone)
     session.add(patient)
     session.flush()
     if email:
         invite(session, patient, email)
+    audit(session, actor, "create_walk_in", "patient", patient.id, with_email=bool(email))
     return patient
 
 
