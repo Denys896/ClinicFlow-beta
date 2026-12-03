@@ -1,17 +1,31 @@
-# ClinicFlow - Beta
+# ClinicFlow
 
-**Team:** Denys Konovalov (solo project: database, API, frontend, tests, documentation).
+**Team 7 (SDT-208):** Denys Konovalov. Solo project: database, API, frontend, tests, documentation. Final release (Stage 4).
 
-ClinicFlow is the appointment system of a small clinic. Patients book online, receptionists run the daily schedule, doctors keep their agenda and visit notes, and the admin manages accounts and sees the audit log and reports. The public website (home, about, doctors, contact) is the clinic's face; the application sits behind the login.
+ClinicFlow is the appointment system of a small clinic. Patients book online, receptionists run the daily schedule, doctors keep their agenda and visit notes, and the admin manages accounts and sees the audit log and reports. The public website (home, about, doctors, contact) is the clinic's face; the application sits behind the login. All 24 functional requirements of the proposal are implemented (see *Requirements status*).
 
-Stack: FastAPI, SQLAlchemy 2 (ORM) on PostgreSQL 16 (Docker), Alembic, Jinja2 templates with a little JavaScript, `unittest`.
+Stack: FastAPI, SQLAlchemy 2 (ORM) on PostgreSQL 16 (Docker), Alembic, Jinja2 templates with a little JavaScript, `unittest`, GitHub Actions.
+
+**Contents:** [Screenshots](#screenshots) · [Run](#run) · [Test credentials](#test-credentials) · [Code layout](#code-layout) · [Authentication and authorization](#authentication-and-authorization) · [Pages and API](#pages-and-api) · [Data model](#data-model) · [Claiming an account](#patients-registered-at-the-desk-claiming-the-account-instead-of-merging) · [Finding people at scale](#finding-people-when-there-are-many-of-them) · [Double booking](#double-booking-approaches-considered) · [Requirements status](#requirements-status) · [Tests and CI](#automated-tests-ci-and-end-to-end) · [Known limitations](#known-limitations)
+
+## Screenshots
+
+| Patient: booking | Patient at home: claiming an account made at the desk |
+|---|---|
+| ![Patient books an appointment](docs/screenshots/patient-book.jpg) | ![Claim an account](docs/screenshots/claim-account.jpg) |
+| **Receptionist: the daily schedule** | **Doctor: agenda and visit notes** |
+| ![Daily schedule](docs/screenshots/reception-schedule.jpg) | ![Doctor agenda](docs/screenshots/doctor-agenda.jpg) |
+
+**Admin: the audit log**
+
+![Audit log](docs/screenshots/admin-audit.jpg)
 
 ## Run
 
 Requires Docker Desktop and Python 3.11+ (the pinned dependencies need it).
 
 ```bash
-docker compose up -d                              # PostgreSQL on localhost:5434
+docker compose up -d                              # PostgreSQL on 127.0.0.1:5434
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt     # Linux/macOS: .venv/bin/pip
 .venv\Scripts\alembic upgrade head                # creates all tables
@@ -38,7 +52,7 @@ Everything here is fictional and for testing only. The demo data creates these a
 
 - **Peter Hall** (born 21.07.1964) is a patient registered at the desk without an email, so he has no login. Use him to try *Add email* and the claim flow.
 - **Accounts you create yourself** have the password you chose: staff accounts made by the admin, patients who register, and patients who claim an account with a code. There is nothing to read the claim code from except the demo outbox at `/dev/outbox`, which needs no login.
-- **Database** (Docker, `docker-compose.yml`): host `localhost`, port `5434`, user `clinic`, password `clinic`, databases `clinicflow` (the application) and `clinicflow_test` (created and dropped by the tests), plus the maintenance database `postgres`. Connection string: `postgresql://clinic:clinic@localhost:5434/clinicflow`. Connect with `docker exec -it clinicflow-beta-db-1 psql -U clinic -d clinicflow`.
+- **Database** (Docker, `docker-compose.yml`): host `127.0.0.1`, port `5434`, user `clinic`, password `clinic`, databases `clinicflow` (the application) and `clinicflow_test` (created and dropped by the tests), plus the maintenance database `postgres`. Connection string: `postgresql://clinic:clinic@127.0.0.1:5434/clinicflow`. Connect with `docker exec -it clinicflow-beta-db-1 psql -U clinic -d clinicflow`. Use `127.0.0.1` and not `localhost`: on some Windows machines `localhost` tries IPv6 first and every connection then waits 10 seconds or more.
 - **GitHub Actions** starts its own PostgreSQL with the same user, password and database names. They exist only for the length of the run.
 - There are no API keys, tokens, mail-server logins or other secrets: the mail backend is the demo outbox, and the session cookie is a random token created at log-in.
 
@@ -46,7 +60,7 @@ Tests (real PostgreSQL; a separate `clinicflow_test` database is created and bui
 Do not run the tests with `DATABASE_URL` pointing at data you want to keep: the tests set their own database, but the test database is dropped and recreated each run.
 Reset the development database: `docker compose down -v`, then run the steps above again. Check that models and database agree: `alembic check`.
 
-Settings (environment variables): `DATABASE_URL`, `CLINIC_TZ` (default Europe/Kyiv), `SEED_DEMO_DATA` (default 1: the demo data is inserted into an empty database), `COOKIE_SECURE` (default 0; set it to 1 when the site is served over HTTPS), `ENABLE_DOCS` (default 1; 0 hides `/docs` and `/openapi.json`), `MAIL_BACKEND` (default `outbox`). The limits for failed log-ins (5 per address and email, 20 per address, over 15 minutes) and the largest request (1 MB) are in `app/config.py`. Clinic name, address, hours and the business rules (24 h cancellation, 30 days ahead, 3 no-shows in 90 days) are in `app/config.py`.
+Settings (environment variables): `DATABASE_URL` (default `postgresql://clinic:clinic@127.0.0.1:5434/clinicflow`), `CLINIC_TZ` (default Europe/Kyiv), `SEED_DEMO_DATA` (default 1: the demo data is inserted into an empty database), `COOKIE_SECURE` (default 0; set it to 1 when the site is served over HTTPS), `ENABLE_DOCS` (default 1; 0 hides `/docs` and `/openapi.json`), `MAIL_BACKEND` (default `outbox`). The limits for failed log-ins (5 per address and email, 20 per address, over 15 minutes) and the largest request (1 MB) are in `app/config.py`. Clinic name, address, hours and the business rules (24 h cancellation, 30 days ahead, 3 no-shows in 90 days) are in `app/config.py`.
 
 ## Code layout
 
@@ -117,6 +131,32 @@ The JSON API is under `/api` and uses the same session cookie. Status codes: 201
 ## Data model
 
 ![ER diagram](docs/er_diagram.png)
+
+### Every foreign key: which column comes from which
+
+A foreign key is a column whose value is copied from a column of another table, and the database refuses a value that does not exist there. In the diagram a blue row is a foreign key and names its source (`FK → users.id`); the line joins exactly those two columns. A person and a login are different things: `users` is only the login (email, password, role), and `patients` and `doctors` hold what the clinic knows about the person.
+
+| Column that holds the key | Copied from | How many | Why it exists | On delete |
+|---|---|---|---|---|
+| `patients.user_id` + `user_role` | `users.id` + `role` | 0..1 patient per login | A patient may have a login. The pair is one composite key: the database checks that the account's role is `patient`, so a doctor's login can never own a patient record. `user_id` is empty for a patient registered at the desk without an email, and UNIQUE: one login, at most one patient record. | refused while referenced |
+| `doctors.user_id` + `user_role` | `users.id` + `role` | 0..1 doctor per login | Same idea for doctors, with the role fixed to `doctor`. Here `user_id` can never be empty: a doctor profile without a login makes no sense. | refused while referenced |
+| `appointments.patient_id` | `patients.id` | N visits : 1 patient | **Whose visit it is.** It points to the patient record, not to the login, because a patient may have no login. When a desk patient later claims an account, this column does not change. | refused: a patient with visits cannot be deleted |
+| `appointments.doctor_id` | `doctors.id` | N visits : 1 doctor | **Whose calendar it is.** Specialty, slot length, working hours and time off hang on the doctor row, and the no-overlap rule is on `(doctor_id, time range)`. | refused |
+| `appointments.created_by` | `users.id` | N bookings : 1 login | **Who made the booking:** the patient online, or reception at the desk. It points to a login because every booker has one. It is not the patient when reception books. | refused |
+| `visit_notes.appointment_id` | `appointments.id` | 0..1 note : 1 visit, UNIQUE | One note per visit. The note is in its own table because it is the most sensitive text: one endpoint decides who may read it, and appointment lists never carry it. | refused |
+| `working_hours.doctor_id` | `doctors.id` | N intervals : 1 doctor | The weekly intervals belong to a doctor. | CASCADE: they go with the doctor |
+| `time_off.doctor_id` | `doctors.id` | N : 1 | The doctor's days away. | CASCADE |
+| `login_sessions.user_id` | `users.id` | N sessions : 1 login | The cookie holds only a random token. This row says whose it is, and deleting it logs the browser out. | CASCADE: a deleted user cannot stay logged in |
+| `account_claims.user_id` | `users.id` | N codes : 1 login | The one-time codes belong to the account that is waiting for a password. | CASCADE |
+| `notifications.user_id` | `users.id` | N : 1 | The recipient of the message: patient, doctor or reception. | refused |
+| `audit_log.actor_id` | `users.id` | N entries : 0..1 login | Who did it. NULL means the system acted (for example, a claim code being sent). | refused |
+
+**Deliberately no foreign key:**
+
+- `login_attempts.email`: plain text, not a key: it must also count tries for emails that do not exist, so it cannot point at `users`.
+- `audit_log.entity` + `entity_id`: name a row in any table (an appointment, a patient, a user), so there is no single table to point at. The log also keeps an entry whatever happens to the record later.
+
+### What the database enforces
 
 Twelve tables, defined in `app/models.py` and created by Alembic. `alembic check` reports no difference between the models and the database. What the database enforces by itself:
 - `no_doctor_overlap` and `no_patient_overlap`: exclusion constraints, so two active appointments for one doctor or one patient can never overlap, even for simultaneous requests. Cancelled and no-show rows are ignored, so a cancelled slot is free again.
@@ -256,6 +296,13 @@ There is **no browser end-to-end suite**; the pages were checked by hand in a br
 
 Denys Konovalov: all of it, including database design and migrations, API, authorization, frontend, tests and this documentation.
 
-## Still to do before the final release
+## Known limitations
 
-Not planned: the app in Docker and deployment (hosting, HTTPS with `COOKIE_SECURE=1`, backups). Left: the open items under *Security review*, a real mail backend for the account codes (the switch exists, see *Email in the demo*) and SMS reminders if wanted, accessibility review, final demo script and presentation. Photographs are from Unsplash (see `static/img/CREDITS.txt`).
+Stated plainly, so nobody has to find them:
+
+- **Not deployed.** The application runs locally (Docker for PostgreSQL, uvicorn for the app). There is no HTTPS, hosting or backup; `COOKIE_SECURE=1` and `--proxy-headers` are ready for when there is.
+- **Email is a demo.** Account codes go to an outbox page (`/dev/outbox`) instead of a real mailbox. The mail backend switch exists; no SMTP code is included because it could not be tried against a real server. SMS reminders are not implemented.
+- **Open security items:** session tokens are stored unhashed in `login_sessions`, the scrypt cost is modest (N = 2^14), the content policy still allows inline scripts, there is no password change or reset, registering with an email that already has an account says so (so someone can check which emails are registered, and registration is not rate limited), and reading the earlier visits of a patient through the history endpoint is not written to the audit log. Everything else found in the security review (dependency vulnerabilities, password guessing, open redirect, headers, the open database port) is fixed and covered by tests.
+- **No browser end-to-end suite.** The 161 tests drive the application and a real PostgreSQL; the pages were checked by hand in a browser.
+- **Data are fictional:** the clinic, people, address and phone number. Photographs are Unsplash stock images (see `static/img/CREDITS.txt`).
+- Changing a doctor's working hours does not touch appointments that already exist.

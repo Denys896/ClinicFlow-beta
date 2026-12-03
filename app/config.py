@@ -2,7 +2,8 @@
 import os
 from zoneinfo import ZoneInfo
 
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://clinic:clinic@localhost:5434/clinicflow")
+# 127.0.0.1 and not "localhost": on some Windows machines "localhost" tries IPv6 first and every connection waits 10+ seconds
+DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://clinic:clinic@127.0.0.1:5434/clinicflow")
 SQLALCHEMY_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
 TZ = ZoneInfo(os.getenv("CLINIC_TZ", "Europe/Kyiv"))  # every slot is computed in the clinic's time zone
 

@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 
-ADMIN_URL = os.getenv("TEST_ADMIN_URL", "postgresql://clinic:clinic@localhost:5434/postgres")
+ADMIN_URL = os.getenv("TEST_ADMIN_URL", "postgresql://clinic:clinic@127.0.0.1:5434/postgres")
 TEST_URL = ADMIN_URL.rsplit("/", 1)[0] + "/clinicflow_test"
 os.environ["DATABASE_URL"] = TEST_URL  # must be set before the app is imported
 ROOT = os.path.join(os.path.dirname(__file__), "..")
